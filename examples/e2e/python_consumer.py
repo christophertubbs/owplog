@@ -20,6 +20,7 @@ import logging
 import logging.handlers
 import logging.config
 import pathlib
+import traceback
 
 from owplog_logger import OwplogHandler
 
@@ -49,8 +50,7 @@ LOGGING_CONFIG: dict[str, typing.Any] = {
         "owplog": {
             "level": "DEBUG",
             "formatter": "bare",
-            "class": OwplogHandler,
-            "explicit_path": "/DMOD/christopher.tubbs/owplog/cmake-build-debug/libowplog_c.so"
+            "class": OwplogHandler
         }
     },
     "formatters": {
@@ -65,7 +65,12 @@ LOGGING_CONFIG: dict[str, typing.Any] = {
 }
 
 if not logging.root.hasHandlers():
-    logging.config.dictConfig(LOGGING_CONFIG)
+    try:
+        print("Setting up the python logger")
+        logging.config.dictConfig(LOGGING_CONFIG)
+    except Exception as error:
+        print(traceback.format_exc())
+        raise
 
 LOGGER: logging.Logger = logging.getLogger(pathlib.Path(__file__).stem)
 LOGGER.info(f"Running '{__file__}' from {pathlib.Path.cwd()}")

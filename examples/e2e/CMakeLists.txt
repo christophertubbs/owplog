@@ -76,6 +76,8 @@ add_executable(
     c_component.c
     cpp_component.cpp
     threadpool.cpp
+    runtime/runtime.h
+    runtime/base_runtime.h
 )
 
 target_include_directories(owplog_example PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -83,18 +85,6 @@ target_link_libraries(owplog_example PRIVATE owplog)
 
 if(TARGET owplog_c)
     target_link_libraries(owplog_example PRIVATE owplog_c)
-endif()
-
-include(CheckLanguage)
-check_language(Fortran)
-if(CMAKE_Fortran_COMPILER)
-    enable_language(Fortran)
-    add_library(owplog_e2e_fortran STATIC
-        ${CMAKE_SOURCE_DIR}/interop/fortran/owplog_logger_mod.f90
-        example_fortran.f90
-    )
-    target_link_libraries(owplog_example PRIVATE owplog_e2e_fortran)
-    target_compile_definitions(owplog_example PRIVATE OWPLOG_E2E_HAVE_FORTRAN=1)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter Development.Embed QUIET)
@@ -122,10 +112,20 @@ endif ()
 
 find_package(pybind11 CONFIG QUIET)
 
-if(pybind11_FOUND AND Python3_Development.Embed_FOUND)
+if(pybind11_FOUND AND Python3_Development.Embed_FOUND AND TARGET owplog_c)
+    target_sources(owplog_example PRIVATE runtime/python_runtime.cpp)
     target_link_libraries(owplog_example PRIVATE pybind11::embed)
     target_compile_definitions(owplog_example PRIVATE OWPLOG_E2E_HAVE_PYTHON_EMBED=1)
     message(STATUS "pybind11 Found and Python3 Development.Embed found and attached.")
+
+    # pybind11 types use hidden visibility, so match that visibility rather than exposing types
+    # with conflicting visibility
+    set_target_properties(
+        owplog_example
+        PROPERTIES
+            CXX_VISIBILITY_PRESET hidden
+            VISIBILITY_INLINES_HIDDEN YES
+    )
 
     set(
         PYTHON_SCRIPTS
@@ -134,19 +134,35 @@ if(pybind11_FOUND AND Python3_Development.Embed_FOUND)
         ${CMAKE_CURRENT_SOURCE_DIR}/python_consumer.py
     )
 
-    add_custom_command(
-        TARGET owplog_example
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    add_custom_target(owplog_example_python_scripts
+        COMMAND "${CMAKE_COMMAND}" -E make_directory
+            "$<TARGET_FILE_DIR:owplog_example>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             ${PYTHON_SCRIPTS}
-            $<TARGET_FILE_DIR:owplog_example>
-        COMMENT "Copying Python Scripts next to the example executable"
+            "$<TARGET_FILE_DIR:owplog_example>"
+        COMMENT "Copying Python scripts next to owplog_example"
         VERBATIM
     )
+
+    add_dependencies(owplog_example owplog_example_python_scripts)
 else()
     message(STATUS "Python embed example disabled:")
     message(STATUS "    Python3_EXECUTABLE='${Python3_EXECUTABLE}'")
     message(STATUS "    Python3_Development.Embed_FOUND='${Python3_Development.Embed_FOUND}'")
     message(STATUS "    pybind11_FOUND='${pybind11_FOUND}'")
     message(STATUS "    pybind11_DIR='${pybind11_DIR}'")
+    target_sources(owplog_example PRIVATE runtime/no_python_runtime.cpp)
+endif()
+
+# Generated change: requires further review.
+# Linking the reusable binding supplies the module and macro include paths.
+if(TARGET OWPLOG::fortran)
+    target_sources(owplog_example PRIVATE example_fortran.f90)
+    target_link_libraries(owplog_example PRIVATE OWPLOG::fortran)
+    set_target_properties(
+        owplog_example
+        PROPERTIES
+        Fortran_PREPROCESS ON
+    )
+    target_compile_definitions(owplog_example PRIVATE OWPLOG_E2E_HAVE_FORTRAN=1)
 endif()

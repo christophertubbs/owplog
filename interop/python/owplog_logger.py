@@ -29,7 +29,6 @@ class OwplogHandler(logging.Handler):
             level: Handler threshold level.
             library_path: Optional explicit shared-library path.
             build_dir: Optional build directory to search for the shared library.
-            sublogger_name: Optional sublogger name to register once and reuse.
 
         Raises:
             FileNotFoundError: If no loadable owplog library is found during first init.
@@ -49,16 +48,21 @@ class OwplogHandler(logging.Handler):
             record: Record emitted by Python ``logging``.
 
         Postconditions:
-            Either a sublogger-handle log call or metadata-rich ``log_ex`` call is made.
+            A metadata-rich ``log_ex`` call is made.
 
         Error behavior:
             Any exception is delegated to ``handleError(record)``.
         """
         try:
+            # Generated change: requires further review. Logging creates
+            # record.message only during formatting. Format here so ordinary
+            # logger.info("value=%s", value) calls work without another handler
+            # first touching the record; this also includes exception text.
+            message = self.format(record)
             self._client.log_ex(
                 record.levelno,
                 record.name,
-                record.message,
+                message,
                 getattr(record, "pathname", None),
                 int(getattr(record, "lineno", 0)),
                 getattr(record, "funcName", None)

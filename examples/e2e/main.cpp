@@ -9,6 +9,7 @@
 #include "c_component.h"
 #include "cpp_component.hpp"
 #include "threadpool.cpp"
+#include "runtime/runtime.h"
 
 #if defined(__linux__)
     #include <unistd.h>
@@ -18,48 +19,6 @@
         #error "Unsupported platform only __linux__ and __APPLE__ are supported"
 #endif
 
-std::filesystem::path get_executable_path() {
-    #if defined(__linux__)
-    std::size_t path_buffer_size = 1024;
-
-    while (true) {
-        std::vector<char> path_buffer(path_buffer_size, '\0');
-        const ssize_t character_count = readlink(
-            "/proc/self/exe",
-            path_buffer.data(),
-            path_buffer.size()
-        );
-        if (character_count < 0) {
-            throw std::runtime_error("Failed to read /proc/self/exe");
-        }
-        auto resolved_character_count = static_cast<std::size_t>(character_count);
-        if (resolved_character_count < path_buffer_size) {
-            return {std::string(path_buffer.data(), resolved_character_count)};
-        }
-        path_buffer_size *= 2;
-    }
-    #else
-    uint32_t path_buffer_size = 0;
-
-    _NSGetExecutablePath(nullptr, &path_buffer_size);
-
-    std::vector<char> path_buffer(path_buffer_size, '\0');
-
-    const int result = _NSGetExecutablePath(path_buffer.data(), &path_buffer_size);
-
-    if (result != 0) {
-        throw std::runtime_error("Failed to get executable path");
-    }
-
-    return std::filesystem::path(path_buffer.data());
-    #endif
-}
-
-std::filesystem::path get_executable_directory() {
-    return get_executable_path().parent_path();
-}
-
-
 #if defined(OWPLOG_E2E_HAVE_FORTRAN)
 extern "C" void fortran_component_run_fake_model(int iteration_count, int basin_count, int rank_value);
 
@@ -68,138 +27,15 @@ void do_fortran_work() {
 }
 #endif
 
-#if defined(OWPLOG_E2E_HAVE_PYTHON_EMBED)
-#include <pybind11/embed.h>
-#include <string>
-#include <vector>
 
-namespace py = pybind11;
-
-const std::string DEFAULT_PYTHON_MODULE_NAME = "python_consumer";
-const std::string DEFAULT_PYTHON_FUNCTION_NAME = "main";
-
-class PythonScriptRunner {
-    public:
-        static std::function<void()> create_callable(
-            const std::string& module_name = DEFAULT_PYTHON_MODULE_NAME,
-            const std::string& function_name = DEFAULT_PYTHON_FUNCTION_NAME
-        ) {
-            auto runner = std::make_shared<PythonScriptRunner>(module_name, function_name);
-            return [runner]() {
-                runner->run();
-            };
-        }
-        explicit PythonScriptRunner(
-            const std::string& module_name = DEFAULT_PYTHON_MODULE_NAME,
-            const std::string& function_name = DEFAULT_PYTHON_FUNCTION_NAME
-        ) {
-            py::gil_scoped_acquire acquire;
-            this->module_ = py::module_::import(module_name.c_str());
-            this->function_ = this->module_.attr(function_name.c_str());
-        }
-
-        ~PythonScriptRunner() {
-            this->close();
-        }
-
-        void close() {
-            if (Py_IsInitialized()) {
-                this->function_ = py::object{};
-                this->module_ = py::object{};
-            } else {
-                // The interpreter is already gone. Releasing avoids py::object destructors trying to DECREF.
-                // This leaks resources, but its better than crashing
-                static_cast<void>(this->function_.release());
-                static_cast<void>(this->module_.release());
-            }
-        }
-        void run() const {
-            py::gil_scoped_acquire acquired_gil{};
-            py::object result = this->function_();
-        }
-
-        void operator()() const {
-            this->run();
-        }
-    private:
-        py::object module_;
-        py::object function_;
-};
-
-PYBIND11_EMBEDDED_MODULE(owplog_native_bridge, m) {
-    m.def(
-        "emit",
-        [](
-            const std::string& logger_name,
-            const std::string& message,
-            const std::string& file_name,
-            const int line_no,
-            const std::string& function_name,
-            const int rank
-        ) {
-            const owplog::SourceLocation source{file_name, line_no, function_name};
-            owplog::log(
-                owplog::LogLevel::Info,
-                message,
-                logger_name,
-                source,
-                owplog::LogOrigin::Application,
-                rank,
-                "python");
-        }
-    );
-}
-
-void call_loose_python() {
-    py::gil_scoped_acquire acquire;
-    py::exec(R"PY(
-import inspect
-import owplog_native_bridge
-
-def python_component():
-    f = inspect.currentframe()
-    owplog_native_bridge.emit(
-        "e2e.python",
-        "message from Python embedded in native e2e",
-        f.f_code.co_filename,
-        f.f_lineno,
-        f.f_code.co_name,
-        -1,
-    )
-
-python_component()
-)PY");
-}
-#endif
-
-const std::string LOG_PATTERN = "[%(asctime)s / %(elapsed)s] %(levelname)s %(name)s %(filename)s::%(funcName)s#%(lineno)d - %(message)s";
-constexpr owplog::LogLevel LOG_LEVEL = owplog::LogLevel::Trace;
-constexpr size_t JOB_COUNT_PER_TYPE = 1000;
+constexpr size_t JOB_COUNT_PER_TYPE = 100;
 const std::string APPLICATION_NAME = "End2End";
 const std::filesystem::path ROOT_PATH = std::filesystem::current_path();
-const std::filesystem::path LOG_PATH = ROOT_PATH / (APPLICATION_NAME + ".log");
-constexpr bool WRITE_TO_CONSOLE = false;
-constexpr bool APPEND_TO_LOG = false;
+const std::filesystem::path CONFIGURATION_PATH = ROOT_PATH / "log_config.json";
+
 
 void setup_logging() {
-    owplog::LoggerConfigurationArguments configuration{
-        .format = LOG_PATTERN,
-        .level = LOG_LEVEL
-    };
-
-    configuration.handlers = std::vector<owplog::handlers::LogHandlerPtr>{
-        std::make_shared<owplog::handlers::FileHandler>(LOG_PATH, APPEND_TO_LOG),
-        std::make_shared<owplog::handlers::LogRouter>(
-            "%(name)s.log",
-            std::vector<std::string_view>{"logger_name"},
-            std::make_shared<owplog::handlers::FileHandlerFactory>(ROOT_PATH, APPEND_TO_LOG)
-        )
-    };
-
-    if (WRITE_TO_CONSOLE) {
-        configuration.handlers->push_back(std::make_shared<owplog::handlers::ConsoleHandler>());
-    }
-    owplog::basicConfig(configuration);
+    owplog::configureFromJSON(CONFIGURATION_PATH);
     OWPLOG_LOG(owplog::LogLevel::Info, APPLICATION_NAME, "main started and logger configured");
 }
 
@@ -258,10 +94,7 @@ auto organize_jobs(const std::vector<std::function<void()>>& available_jobs) -> 
     return jobs_to_schedule;
 }
 
-int main() {
-    setup_logging();
-    ThreadPool pool = ThreadPool(5);
-
+std::vector<std::function<void()>> get_available_jobs(const e2e::runtime::ApplicationRuntime& runtime) {
     std::vector<std::function<void()>> available_jobs;
     available_jobs.reserve(8);
 
@@ -269,25 +102,24 @@ int main() {
     available_jobs.emplace_back(c_component_emit_logs);
     available_jobs.emplace_back(cpp_echo_messages);
 
+    for (auto& action : runtime.get_actions()) {
+        available_jobs.emplace_back(action);
+    }
+
 #if defined(OWPLOG_E2E_HAVE_FORTRAN)
     available_jobs.emplace_back(do_fortran_work);
 #else
     std::cout << "[INFO] Fortran compiler not detected; skipping Fortran component.\n";
 #endif
+    return available_jobs;
+}
 
-#if defined(OWPLOG_E2E_HAVE_PYTHON_EMBED)
-    // Write to stdout to show that a console logger can still pick this up
-    std::cout << "[INFO] Python embed dependencies detected; running Python component.\n";
-    py::scoped_interpreter guard{};
-    py::module_ sys = py::module::import("sys");
-    sys.attr("path").attr("insert")(0, get_executable_directory().string());
-    auto python_script_runner = PythonScriptRunner::create_callable();
-    available_jobs.emplace_back(python_script_runner);
-    available_jobs.emplace_back(call_loose_python);
-    py::gil_scoped_release release{};
-#else
-    std::cout << "[INFO] Python embed dependencies not detected; skipping Python component.\n";
-#endif
+int main() {
+    setup_logging();
+    e2e::runtime::ApplicationRuntime runtime_features;
+    ThreadPool pool = ThreadPool(5);
+
+    std::vector<std::function<void()>> available_jobs = get_available_jobs(runtime_features);
     std::vector<std::function<void()>> jobs_to_schedule = organize_jobs(available_jobs);
 
     std::deque<std::future<void>> futures;

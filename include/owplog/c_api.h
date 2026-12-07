@@ -30,15 +30,12 @@ typedef enum owplog_log_level {
     OWPLOG_LOG_OFF = 60
 } owplog_log_level;
 
-/** Opaque integer handle returned when registering a named sublogger. */
-typedef int owplog_sublogger_handle;
-
 /**
  * @brief Optional metadata for extended C-API log submission.
  *
  * All pointer fields are nullable. Set unknown numeric fields to:
  * - line: 0
- * - rank: -1
+ * - rank: 0
  *
  * @note Callers own pointed-to memory and must keep it valid for the duration
  *       of the call to `owplog_logger_log_ex`.
@@ -52,23 +49,9 @@ typedef struct owplog_log_meta {
     const char* function;
     /** Optional language/runtime label (for example "python", "fortran"). */
     const char* language;
-    /** Optional rank metadata (-1 when unknown). */
+    /** Optional rank metadata (0 when unknown). */
     int rank;
 } owplog_log_meta;
-
-/**
- * @brief Register a named sublogger for handle-based logging.
- *
- * This call does not initialize or reconfigure the owplog singleton.
- *
- * @param sublogger_name Sublogger name (for example, "solver.rank_0003").
- * @return Positive handle on success, 0 on failure.
- * @pre `sublogger_name` points to a null-terminated UTF-8 compatible string.
- * @post On success, returned handle can be reused in `owplog_logger_log_sublogger`.
- * @post Re-registering the same name returns the existing handle.
- * @error Returns `0` when `sublogger_name` is null/empty or registration fails.
- */
-owplog_sublogger_handle owplog_logger_add_sublogger(const char* sublogger_name);
 
 /**
  * @brief Submit one log message using an explicit logger name.
@@ -84,21 +67,6 @@ owplog_sublogger_handle owplog_logger_add_sublogger(const char* sublogger_name);
  * @error Invalid numeric `level` values are clamped to nearest owplog threshold.
  */
 void owplog_logger_log(int level, const char* logger_name, const char* message);
-
-/**
- * @brief Submit one log message using a previously registered sublogger handle.
- *
- * If no upstream owplog logger is configured with sinks, this call writes
- * directly to stdout/stderr as a fallback.
- *
- * @param level One of @ref owplog_log_level values.
- * @param sublogger_handle Handle returned by @ref owplog_logger_add_sublogger.
- * @param message Message body text.
- * @pre `message` may be null; empty message is emitted in that case.
- * @post Valid handles use registered names; invalid handles use default `"owplog.c"`.
- * @error Invalid numeric `level` values are clamped to nearest owplog threshold.
- */
-void owplog_logger_log_sublogger(int level, owplog_sublogger_handle sublogger_handle, const char* message);
 
 /**
  * @brief Submit one log message with optional extended metadata.
@@ -145,8 +113,8 @@ void owplog_logger_log_full(
 #define LOG_NAMED_WARNING(logger_name, message) LOG(OWPLOG_LOG_WARNING, logger_name, message)
 #define LOG_NAMED_ERROR(logger_name, message) LOG(OWPLOG_LOG_ERROR, logger_name, message)
 #define LOG_NAMED_DEBUG(logger_name, message) LOG(OWPLOG_LOG_DEBUG, logger_name, message)
-#define LOG_INFO(message) LOG_NAMED_INFO("owplog", message)
-#define LOG_WARNING(message) LOG_NAMED_WARNING("owplog", message)
-#define LOG_ERROR(message) LOG_NAMED_ERROR("owplog", message)
-#define LOG_DEBUG(message) LOG_NAMED_DEBUG("owplog", message)
+#define LOG_INFO(message) LOG_NAMED_INFO("", message)
+#define LOG_WARNING(message) LOG_NAMED_WARNING("", message)
+#define LOG_ERROR(message) LOG_NAMED_ERROR("", message)
+#define LOG_DEBUG(message) LOG_NAMED_DEBUG("", message)
 #endif

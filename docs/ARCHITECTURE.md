@@ -103,7 +103,7 @@ In the current implementation, logger startup starts stdout and stderr capture.
 The public logger does not offer capture switches; file-based capture controls belong to the
 configuration work still ahead. Downstream components can keep printing without adopting the API.
 
-See [capture.cpp](../src/core/capture.cpp) for the copy and line handling, and
+See [capture.cpp](../src/system_io/capture.cpp) for the copy and line handling, and
 [console_handler.cpp](../src/handlers/console_handler.cpp) for captured-record suppression.
 
 ## Connect languages without sharing setup duties
@@ -140,8 +140,8 @@ filters, formatters, console and file handlers, and local routing.
 **Future work:**
 
 - **Configuration system:** turn a file into clear output choices. A
-  [prototype document](CONFIGURATION_ENGINE.md) describes the direction, but its proposed API
-  is not a finished, built configuration system.
+  [configuration guide](CONFIGURATION_ENGINE.md) documents the current JSON parser,
+  formatting rules, and remaining runtime integration limits.
 - **Possible MPI handler:** send records to specific branches of a parallel application, such as
   selected processes or ranks. MPI lets parallel processes exchange messages. This hoped-for
   extension still needs decisions about destinations, ordering, shutdown, and failure handling.

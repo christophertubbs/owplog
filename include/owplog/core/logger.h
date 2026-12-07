@@ -5,25 +5,17 @@
 #ifndef OWPLOG_LOGGER_H
 #define OWPLOG_LOGGER_H
 
-#include <unistd.h>
 #include <string>
-#include <optional>
-#include <vector>
 
 #include "owplog/log_level.hpp"
 #include "owplog/handlers/handlers.h"
 #include "owplog/log_record.hpp"
-#include "owplog/formatter.hpp"
+#include "owplog/formatters/formatters.h"
 
 namespace owplog::core {
-    struct LoggerConfigurationArguments {
-        std::optional<std::string> filename;
-        std::optional<std::string> format;
-        std::optional<std::string> datefmt;
-        std::optional<std::vector<handlers::LogHandlerPtr>> handlers;
-        bool force = false;
-        std::optional<LogLevel> level;
-    };
+    using DispatchCallback = std::function<void(LogRecord)>;
+    using SharedDispatchCallback = std::shared_ptr<DispatchCallback>;
+    using WeakDispatchCallback = std::weak_ptr<DispatchCallback>;
 
     /**
      * @brief Process-wide asynchronous logger singleton.
@@ -40,16 +32,39 @@ namespace owplog::core {
      */
     class Logger final {
         public:
-            Logger() : Logger(LoggerConfigurationArguments{}) {}
-            explicit Logger(const LoggerConfigurationArguments& configuration);
-            ~Logger();
-            /**
-             * @brief Stop worker thread and optional stdio capture.
-             * @pre None.
-             * @post Worker thread is stopped and stdio capture is inactive.
-             * @note Safe to call multiple times.
-             */
-            void shutdown();
+            Logger() = default;
+            ~Logger() = default;
+            Logger(const Logger& other) {
+                std::lock_guard lock(other.state_mutex_);
+
+                this->dispatcher_ = other.dispatcher_;
+                this->level_ = other.level_;
+                this->name_ = other.name_;
+                this->handlers_ = other.handlers_;
+                this->filters_ = other.filters_;
+                this->propagate_ = other.propagate_;
+                this->disabled_ = other.disabled_;
+            }
+
+            Logger& operator=(const Logger& other) {
+                if (this == &other) {
+                    return *this;
+                }
+
+                std::scoped_lock lock(
+                    this->state_mutex_,
+                    other.state_mutex_
+                );
+
+                this->dispatcher_ = other.dispatcher_;
+                this->level_ = other.level_;
+                this->name_ = other.name_;
+                this->handlers_ = other.handlers_;
+                this->filters_ = other.filters_;
+                this->propagate_ = other.propagate_;
+                this->disabled_ = other.disabled_;
+                return *this;
+            }
 
             /**
              * @brief Set process-level minimum accepted level.
@@ -58,7 +73,8 @@ namespace owplog::core {
              * @post Future records below `level` are dropped before queueing.
              * @throws No intentional exceptions.
              */
-            void set_level(LogLevel level);
+            void set_level(LogLevel level) noexcept;
+
             /**
              * @brief Read current process-level threshold.
              * @return Configured level threshold.
@@ -66,31 +82,25 @@ namespace owplog::core {
              * @post Logger state is unchanged.
              * @throws No intentional exceptions.
              */
-            LogLevel level() const;
+            LogLevel level() const noexcept;
 
-            /**
-             * @brief Replace active formatter.
-             * @param formatter Formatter instance (null restores default pattern formatter).
-             * @pre None.
-             * @post Formatter used by subsequent records is updated.
-             * @throws May propagate allocation failures when restoring default formatter.
-             */
-            void set_formatter(LogFormatterPtr formatter);
-
-            /**
-             * @brief Replace active formatter with a basic string formatter
-             * @param pattern The pattern string for a string pattern formatter
-             */
-            void set_formatter(const std::string& pattern);
-            void set_formatter(const char* pattern);
             /**
              * @brief Add a sink destination.
-             * @param handler Handler instance to append.
-             * @pre `sink` should be non-null for useful output.
-             * @post Handler list contains appended sink pointer.
-             * @throws May propagate allocation failures when growing sink storage.
+            * @param handler Handler instance to append.
+             * @pre `handler` should be non-null for useful output
+             * @post Handler container contains the handler pointer
              */
-            void add_handler(handlers::LogHandlerPtr handler);
+            void add_handler(const handlers::LogHandlerPtr& handler) noexcept;
+
+            /**
+             * @brief Add a sink destination with the given key
+             * @param handler_name The name of the handler to use instead of the handler's name
+             * @param handler The pointer to the handler for messages
+             * @pre `handler` should be non-null for useful output
+             * @post Handler container contains the handler pointer
+             */
+            void add_handler(const std::string& handler_name, const handlers::LogHandlerPtr& handler) noexcept;
+
             /**
              * @brief Remove all configured sinks.
              * @pre None.
@@ -104,9 +114,11 @@ namespace owplog::core {
              * @param filter Filter to append.
              * @pre `filter` should be non-null for useful filtering.
              * @post Filter list contains appended filter pointer.
-             * @throws May propagate allocation failures when growing filter storage.
              */
-            void add_filter(LogFilterPtr filter);
+            void add_filter(const filters::LogFilterPtr& filter) noexcept;
+
+            void add_filter(const std::string& filter_name, const filters::LogFilterPtr& filter) noexcept;
+
             /**
              * @brief Remove all process-level filters.
              * @pre None.
@@ -114,14 +126,7 @@ namespace owplog::core {
              * @throws No intentional exceptions.
              */
             void clear_filters();
-            /**
-             * @brief Check whether stdio capture is active.
-             * @return True when capture helper is active.
-             * @pre None.
-             * @post Logger state is unchanged.
-             * @throws No intentional exceptions.
-             */
-            bool stdio_capture_active() const;
+
             /**
              * @brief Check whether the logger currently has configured sinks.
              * @return True when at least one handler is configured.
@@ -129,15 +134,14 @@ namespace owplog::core {
              * @post Logger state is unchanged.
              * @throws No intentional exceptions.
              */
-            bool has_handlers() const;
+            bool has_handlers() const noexcept;
 
-            bool is_configured() const;
+            bool is_configured() const noexcept;
 
             /**
              * @brief Enqueue one log record.
              * @param level Severity level.
              * @param message Message text.
-             * @param logger_name Logical logger name.
              * @param source Optional source location.
              * @param origin Record origin category.
              * @param rank Optional HPC rank (-1 when unknown).
@@ -149,67 +153,61 @@ namespace owplog::core {
              */
             void log(
                 LogLevel level,
-                std::string_view message,
-                std::string_view logger_name = "owplog",
-                const SourceLocation& source = {},
+                const std::string_view& message,
+                const utility::SourceLocation& source = {},
                 LogOrigin origin = LogOrigin::Application,
                 int rank = -1,
-                std::string_view language = "C++"
+                const std::string_view& language = "C++"
             );
 
             void error(
                 const std::string_view message,
-                const std::string_view logger_name = "owplog",
-                const SourceLocation& source = {},
+                const utility::SourceLocation& source = {},
                 const LogOrigin origin = LogOrigin::Application,
                 const int rank = -1,
                 const std::string_view language = "C++"
             ) {
-                log(LogLevel::Error, message, logger_name, source, origin, rank, language);
+                this->log(LogLevel::Error, message, source, origin, rank, language);
             }
 
             void warning(
                 const std::string_view message,
-                const std::string_view logger_name = "owplog",
-                const SourceLocation& source = {},
+                const utility::SourceLocation& source = {},
                 const LogOrigin origin = LogOrigin::Application,
                 const int rank = -1,
                 const std::string_view language = "C++"
             ) {
-                log(LogLevel::Warning, message, logger_name, source, origin, rank, language);
+                this->log(LogLevel::Warning, message, source, origin, rank, language);
             }
 
             void info(
                 const std::string_view message,
-                const std::string_view logger_name = "owplog",
-                const SourceLocation& source = {},
+                const utility::SourceLocation& source = {},
                 const LogOrigin origin = LogOrigin::Application,
                 const int rank = -1,
                 const std::string_view language = "C++"
             ) {
-                log(LogLevel::Info, message, logger_name, source, origin, rank, language);
+                this->log(LogLevel::Info, message, source, origin, rank, language);
             }
 
             void debug(
                 const std::string_view message,
-                const std::string_view logger_name = "owplog",
-                const SourceLocation& source = {},
+                const utility::SourceLocation& source = {},
                 const LogOrigin origin = LogOrigin::Application,
                 const int rank = -1,
                 const std::string_view language = "C++"
             ) {
-                log(LogLevel::Debug, message, logger_name, source, origin, rank, language);
+                this->log(LogLevel::Debug, message, source, origin, rank, language);
             }
 
             void critical(
                 const std::string_view message,
-                const std::string_view logger_name = "owplog",
-                const SourceLocation& source = {},
+                const utility::SourceLocation& source = {},
                 const LogOrigin origin = LogOrigin::Application,
                 const int rank = -1,
                 const std::string_view language = "C++"
             ) {
-                log(LogLevel::Critical, message, logger_name, source, origin, rank, language);
+                this->log(LogLevel::Critical, message, source, origin, rank, language);
             }
 
             /**
@@ -221,228 +219,68 @@ namespace owplog::core {
              */
             void flush() const;
 
-            /** Deleted copy constructor for singleton semantics. */
-            Logger(const Logger&) = delete;
+            void set_dispatcher(const SharedDispatchCallback& dispatch_function);
 
-            /** Deleted copy assignment for singleton semantics. */
-            Logger& operator=(const Logger&) = delete;
+            [[nodiscard]]
+            bool should_propagate() const noexcept {
+                return this->propagate_;
+            }
 
-            void configure(const LoggerConfigurationArguments& configuration);
+            void should_propagate(const bool propagate) noexcept {
+                this->propagate_ = propagate;
+            }
 
+            [[nodiscard]]
+            bool disabled() const noexcept {
+                return this->disabled_;
+            }
+
+            void disabled(const bool logger_disabled) noexcept{
+                this->disabled_ = logger_disabled;
+            }
+
+            [[nodiscard]]
+            const std::string& name() const noexcept {
+                return this->name_;
+            }
+
+            void name(const std::string& name) noexcept {
+                this->name_ = name;
+            }
+
+            void process_record(const LogRecord& record) const;
+
+            [[nodiscard]]
+            std::string to_string() const noexcept;
         private:
-            /**
-             * @brief Start capturing process stdout/stderr streams.
-             * @param capture_stdout Capture stdout when true.
-             * @param capture_stderr Capture stderr when true.
-             * @return True on success.
-             * @pre At least one of `capture_stdout` or `capture_stderr` must be true.
-             * @post On success, selected streams are redirected and capture threads are active.
-             * @post On failure, capture is not active for newly requested streams.
-             * @throws May propagate allocation failures when creating capture infrastructure.
-             */
-            bool capture_stdio(bool capture_stdout = true, bool capture_stderr = true);
-            /**
-             * @brief Stop stream capture threads and restore descriptors.
-             * @pre None.
-             * @post Capture is inactive and descriptors are restored for streams that were captured.
-             * @note Safe to call multiple times.
-             */
-            void stop_stdio_capture() const;
-            void internal_shutdown();
-            void internal_start();
-            void configure_internal(const LoggerConfigurationArguments& configuration);
-
-            /** @brief Worker thread main loop. */
-            void worker_loop();
             /**
              * @brief Evaluate process-level filters.
              * @param record Record under evaluation.
              * @return True when allowed by all filters.
              */
             bool passes_filters(const LogRecord& record) const;
-            /**
-             * @brief Push record into a queue and notify a worker.
-             * @param record Record to enqueue.
-             */
-            void enqueue(LogRecord&& record);
 
-            /** Forward declaration for internal stdio capture bridge. */
-            class StdioCapture;
+            bool message_level_is_valid(const LogLevel& level) const;
+
+            WeakDispatchCallback dispatcher_;
 
             /** Mutex protecting configuration state (level/filters/handlers/formatter). */
-            mutable std::mutex state_mutex_;
+            mutable std::recursive_mutex state_mutex_;
             /** Global minimum severity threshold. */
-            LogLevel level_;
-            /** Active formatter instance. */
-            LogFormatterPtr formatter_;
+            LogLevel level_ = LogLevel::Info;
             /** Active handler list. */
-            std::vector<handlers::LogHandlerPtr> handlers_;
+            std::unordered_map<std::string, handlers::LogHandlerPtr> handlers_;
             /** Process-level filter list. */
-            std::vector<LogFilterPtr> filters_;
-
-            /** Pending queue consumed by worker thread. */
-            utility::TrackedDispatchQueue<LogRecord> queue_;
-            /** Dedicated asynchronous worker thread. */
-            std::thread worker_;
-            /** The maximum number of bytes that may be written prior to flushing */
-            uint32_t maximum_buffer_size_ = 1024 * 1024;
-            /** True when a worker thread is running. */
-            std::atomic<bool> running_ = false;
-            /** Shutdown request flag observed by worker loop. */
-            std::atomic<bool> stop_requested_ = false;
-            std::atomic<bool> is_configured_ = false;
-            std::string datefmt = "%Y-%m-%d %H:%M:%S%z";
-
-            /** Optional stdio capture subsystem instance. */
-            std::unique_ptr<StdioCapture> stdio_capture_;
+            std::unordered_map<std::string, filters::LogFilterPtr> filters_;
+            std::string name_;
+            /** Whether to propagate to a higher level logger */
+            bool propagate_ = true;
+            bool disabled_ = false;
+            bool connected_for_dispatch_ = false;
     };
 
-    void shutdown();
-    void set_level(LogLevel level);
-    LogLevel level();
-    void set_formatter(LogFormatterPtr formatter);
-    void set_formatter(const std::string& pattern);
-    void set_formatter(const char* pattern);
-    void add_handler(handlers::LogHandlerPtr handler);
-    void clear_handlers();
-    void add_filter(LogFilterPtr filter);
-    void clear_filters();
-    bool has_handlers();
-    bool is_configured();
-    void log(
-        LogLevel level,
-        std::string_view message,
-        std::string_view logger_name = "owplog",
-        const SourceLocation& source = {},
-        LogOrigin origin = LogOrigin::Application,
-        int rank = -1,
-        std::string_view language = "C++"
-    );
-    void error(
-        std::string_view message,
-        std::string_view logger_name = "owplog",
-        const SourceLocation& source = {},
-        LogOrigin origin = LogOrigin::Application,
-        int rank = -1,
-        std::string_view language = "C++"
-    );
-    void warning(
-        std::string_view message,
-        std::string_view logger_name = "owplog",
-        const SourceLocation& source = {},
-        LogOrigin origin = LogOrigin::Application,
-        int rank = -1,
-        std::string_view language = "C++"
-    );
-    void info(
-        std::string_view message,
-        std::string_view logger_name = "owplog",
-        const SourceLocation& source = {},
-        LogOrigin origin = LogOrigin::Application,
-        int rank = -1,
-        std::string_view language = "C++"
-    );
-    void debug(
-        std::string_view message,
-        std::string_view logger_name = "owplog",
-        const SourceLocation& source = {},
-        LogOrigin origin = LogOrigin::Application,
-        int rank = -1,
-        std::string_view language = "C++"
-    );
-    void critical(
-        std::string_view message,
-        std::string_view logger_name = "owplog",
-        const SourceLocation& source = {},
-        LogOrigin origin = LogOrigin::Application,
-        int rank = -1,
-        std::string_view language = "C++"
-    );
-    void flush();
-    void configure(const LoggerConfigurationArguments& configuration);
+    using LoggerPtr = std::shared_ptr<Logger>;
 
-    /** Per-stream redirection state. */
-    struct StreamState {
-        /** True when this stream redirection is active. */
-        bool active = false;
-        /** Original file descriptor saved before redirection. */
-        int stream_fd = -1;
-        /** Read-side file descriptor for capture pipe. */
-        int read_fd = -1;
-        /** Target descriptor being redirected (stdout/stderr). */
-        int target_fd = -1;
-        /** Reader thread consuming redirected bytes. */
-        std::thread reader;
-        /** Origin metadata attached to captured records. */
-        LogOrigin origin = LogOrigin::Application;
-        /** Logger name for captured messages. */
-        std::string label;
-    };
-
-    class LoggerStdioCapture {
-    public:
-        /**
-         * @brief Construct capture helper.
-         * @param logger Logger used for forwarding captured lines.
-         */
-        explicit LoggerStdioCapture(Logger& logger) : logger_(logger), running_(false) {}
-
-        /** Ensure capture is stopped during destruction. */
-        ~LoggerStdioCapture();
-
-        /**
-         * @brief Start capture threads for selected streams.
-         * @param capture_stdout Whether stdout should be captured.
-         * @param capture_stderr Whether stderr should be captured.
-         * @return True on success.
-         */
-        bool start(bool capture_stdout, bool capture_stderr);
-
-        /**
-         * @brief Stop capture threads and restore original descriptors.
-         */
-        void stop();
-
-        /**
-         * @brief Query capture active state.
-         * @return True when capture helper is running.
-         */
-        [[nodiscard]] bool active() const {
-            return running_;
-        }
-
-    private:
-
-        /**
-         * @brief Start redirection for one stream.
-         * @param state Mutable stream state slot.
-         * @param stream C stdio stream pointer.
-         * @param origin Origin metadata for forwarded records.
-         * @param label Logger name for forwarded records.
-         * @return True on success.
-         */
-        bool listen_to_stream(StreamState& state, FILE* stream, LogOrigin origin, const std::string& label) const;
-
-        /**
-         * @brief Stop one stream redirection and restore original descriptor.
-         * @param state Mutable stream state slot.
-         */
-        static void stop_listening(StreamState& state);
-
-        /** Logger used to emit captured lines. */
-        Logger& logger_;
-        /** Atomic running flag for quick active checks. */
-        std::atomic<bool> running_;
-        /** State for stdout capture path. */
-        StreamState stdout_state_;
-        /** State for stderr capture path. */
-        StreamState stderr_state_;
-    };
-
-    class Logger::StdioCapture : public LoggerStdioCapture {
-    public:
-        /** @brief Construct logger stdio capture bridge. */
-        explicit StdioCapture(Logger& logger) : LoggerStdioCapture(logger) {}
-    };
+    LoggerPtr get_default_logger(const std::string& name = "");
 }
 #endif //OWPLOG_LOGGER_H

@@ -8,8 +8,8 @@ namespace owplog::handlers {
      * @brief Add handler-local filter.
      * @param filter Filter to append.
      */
-    void LogHandler::add_filter(LogFilterPtr filter) {
-        this->filters_.push_back(std::move(filter));
+    void LogHandler::add_filter(const filters::LogFilterPtr& filter) {
+        this->filters_.push_back(filter);
     }
 
     /**
@@ -25,10 +25,12 @@ namespace owplog::handlers {
      * @return True when all local filters allow record.
      */
     bool LogHandler::should_log(const LogRecord& record) const {
-        return this->is_enabled() && this->filters_.all_of(
-            [&record](const auto& filter) {
-                return !filter || filter->allow(record);
-            }
+        return this->is_enabled() &&
+            this->get_level() <= record.level &&
+                this->filters_.all_of(
+                [&record](const auto& filter) {
+                    return !filter || filter->allow(record);
+                }
         );
     }
 
@@ -60,12 +62,31 @@ namespace owplog::handlers {
         this->enabled_ = false;
     }
 
-    void LogHandler::set_error_limit(std::size_t limit) {
+    void LogHandler::set_error_limit(const std::size_t limit) {
         this->error_limit_ = limit;
+    }
+
+    void LogHandler::apply_configuration(const configuration::HandlerConfiguration &configuration) {
+        this->maximum_buffer_size_ = configuration.maximum_buffer_size;
+        this->enabled_ = configuration.enabled;
+        this->level_ = configuration.level;
+        this->name_ = configuration.name;
     }
 
     void LogHandler::reset_error_count() {
         this->error_count_ = 0;
+    }
+
+    void LogHandler::emit(const LogRecord &record) {
+        if (not this->should_log(record)) {
+            return;
+        }
+        try {
+            std::string message = this->get_formatter()->format(record);
+            this->handle_record(record, message);
+        } catch (const std::exception& error) {
+            this->handle_error(error.what());
+        }
     }
 
     void LogHandler::handle_error(const std::string &message) {

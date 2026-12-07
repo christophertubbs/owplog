@@ -55,9 +55,9 @@ def _library_filename() -> str:
     return LINUX_LIBRARY_NAME
 
 def _resolve_library_path(
-        explicit: typing.Optional[str] = None,
-        library_directory: typing.Optional[str] = None,
-        build_dir: typing.Optional[str] = None
+    explicit: typing.Optional[str] = None,
+    library_directory: typing.Optional[str] = None,
+    build_dir: typing.Optional[str] = None
 ) -> pathlib.Path:
     """Resolve the owplog shared-library path from explicit or inferred locations.
 
@@ -103,6 +103,7 @@ def _resolve_library_path(
 Checked in:
     - {(os.linesep + '    - ').join(str(c) for c in candidates)}
 """
+    print(error_message)
     raise FileNotFoundError(error_message)
 
 

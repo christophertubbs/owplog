@@ -11,11 +11,12 @@
 #include <chrono>
 #include <iomanip>
 #include <string>
-#include <thread>
 #include <filesystem>
 #include <iostream>
+#include <ranges>
 
-#include "utility.hpp"
+#include "owplog/utility.hpp"
+#include "owplog/errors.h"
 
 namespace owplog {
 
@@ -43,18 +44,25 @@ namespace owplog {
         }
     }
 
-    /**
-     * @brief Optional source location metadata for a log call.
-     * @note Empty strings / zero line indicate unavailable source data.
-     */
-    struct SourceLocation {
-        /** Source filename. */
-        std::string file;
-        /** Source line number. */
-        int line = 0;
-        /** Source function name. */
-        std::string function;
-    };
+    inline LogOrigin parse_log_origin(const std::string_view value) {
+        if (value == to_string(LogOrigin::Application)) {
+            return LogOrigin::Application;
+        }
+
+        if (value == to_string(LogOrigin::CapturedStdout)) {
+            return LogOrigin::CapturedStdout;
+        }
+
+        if (value == to_string(LogOrigin::CapturedStderr)) {
+            return LogOrigin::CapturedStderr;
+        }
+
+        if (value == to_string(LogOrigin::CAbi)) {
+            return LogOrigin::CAbi;
+        }
+
+        throw std::invalid_argument(std::string(value) + " is not a valid LogOrigin");
+    }
 
     /**
      * @brief Fully populated log message payload consumed by sinks.
@@ -70,21 +78,20 @@ namespace owplog {
         /** Final message content. */
         std::string message;
         /** Producer thread identifier. */
-        std::thread::id thread_id;
+        std::string thread_id;
         /** Optional source location metadata. */
-        SourceLocation source;
+        utility::SourceLocation source;
         /** Origin channel for this record. */
         LogOrigin origin = LogOrigin::Application;
-        /** Optional HPC rank (negative when unknown/unset). */
-        int rank = -1;
+        /** Optional HPC rank (0 when unknown/unset). */
+        int rank = 0;
         /** Optional caller language/runtime label (empty when unknown). */
         std::string language;
         utility::TimePoint monotonic_time = utility::Clock::now();
         pid_t process_id = getpid();
     };
 
-    struct LogFormatRules
-    {
+    struct LogFormatRules {
         std::string date_format = "%Y-%m-%d %H:%M:%S" ;
     };
 
@@ -110,29 +117,29 @@ namespace owplog {
     const std::map<std::string_view, std::function<std::string(const LogRecord&, const LogFormatRules&)>> RECORD_FIELD_TO_VALUE = {
         {
             "rank",
-            [](const LogRecord& record, const LogFormatRules& rules) {
+            [](const LogRecord& record, const LogFormatRules&) {
                 return std::to_string(record.rank);
             }
         },
         {
             "level",
-            [](const LogRecord& record, const LogFormatRules& rules) {
+            [](const LogRecord& record, const LogFormatRules&) {
                 return std::to_string(static_cast<int>(record.level));
             }
         },
         {
             "level_name",
-            [](const LogRecord& record, const LogFormatRules& rules) {
-                return to_string(record.level);
+            [](const LogRecord& record, const LogFormatRules&) {
+                return log_level_to_string(record.level);
             }
         },
         {
             "logger_name",
-            [](const LogRecord& record, const LogFormatRules& rules) { return record.logger_name; }
+            [](const LogRecord& record, const LogFormatRules&) { return record.logger_name; }
         },
         {
             "message",
-            [](const LogRecord& record, const LogFormatRules& rules) { return record.message; }
+            [](const LogRecord& record, const LogFormatRules&) { return record.message; }
         },
         {
             "timestamp",
@@ -152,43 +159,41 @@ namespace owplog {
         },
         {
             "thread_id",
-            [](const LogRecord& record, const LogFormatRules& rules) {
-                std::ostringstream thread_id_builder;
-                thread_id_builder << record.thread_id;
-                return thread_id_builder.str();
+            [](const LogRecord& record, const LogFormatRules&) {
+                return record.thread_id;
             }
         },
         {
             "origin",
-            [](const LogRecord& record, const LogFormatRules& rules) { return to_string(record.origin); }
+            [](const LogRecord& record, const LogFormatRules&) { return to_string(record.origin); }
         },
         {
             "file",
-            [](const LogRecord& record, const LogFormatRules& rules) {
+            [](const LogRecord& record, const LogFormatRules&) {
                 return std::filesystem::path(record.source.file).filename().string();
             }
         },
         {
             "pathname",
-            [](const LogRecord& record, const LogFormatRules& rules) {
+            [](const LogRecord& record, const LogFormatRules&) {
                 return record.source.file;
             }
         },
         {
             "language",
-            [](const LogRecord& record, const LogFormatRules& rules) { return record.language; }
+            [](const LogRecord& record, const LogFormatRules&) { return record.language; }
         },
         {
             "function",
-            [](const LogRecord& record, const LogFormatRules& rules) { return record.source.function; }
+            [](const LogRecord& record, const LogFormatRules&) { return record.source.function; }
         },
         {
             "line",
-            [](const LogRecord& record, const LogFormatRules& rules) { return std::to_string(record.source.line); }
+            [](const LogRecord& record, const LogFormatRules&) { return std::to_string(record.source.line); }
         },
         {
             "relativeCreated",
-            [](const LogRecord& record, const LogFormatRules& rules) {
+            [](const LogRecord& record, const LogFormatRules&) {
                 const auto elapsed_duration = std::chrono::duration_cast<std::chrono::milliseconds>(
                     record.monotonic_time.time_since_epoch() - utility::INITIALIZATION_TIME.time_since_epoch()
                 );
@@ -197,7 +202,7 @@ namespace owplog {
         },
         {
             "elapsed",
-            [](const LogRecord& record, const LogFormatRules& rules) {
+            [](const LogRecord& record, const LogFormatRules&) {
                 std::string duration = utility::format_duration(
                     record.monotonic_time,
                     utility::INITIALIZATION_TIME
@@ -207,7 +212,7 @@ namespace owplog {
         },
         {
             "process",
-            [](const LogRecord& record, const LogFormatRules& rules) { return std::to_string(record.process_id); }
+            [](const LogRecord& record, const LogFormatRules&) { return std::to_string(record.process_id); }
         }
     };
 
@@ -232,12 +237,16 @@ namespace owplog {
         const LogFormatRules rules{
             .date_format = date_fmt
         };
-        for (const auto& [field, retriever] : RECORD_FIELD_TO_PLACEHOLDER_MAP) {
+        for (const std::string_view& field : RECORD_FIELD_TO_PLACEHOLDER_MAP  | std::views::keys) {
             try {
                 result = populate_record_field(result, record, field, rules);
             } catch (const std::exception& exc) {
-                std::cerr << "Failed to populate field '" << field << "' when formatting a log record in " << __FILE__ << "::" << __func__ << "#" << __LINE__ << ": " << exc.what() << std::endl;
-                throw exc;
+                const std::string message = "Failed to populate field '" + std::string(field)
+                    + "' when formatting a log record in "
+                    + __FILE__ + "::" + __func__ + "#" + std::to_string(__LINE__)
+                    + ": " + exc.what();
+                std::cerr << message << std::endl;
+                throw;
             }
         }
 

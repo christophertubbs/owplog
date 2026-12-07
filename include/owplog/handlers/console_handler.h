@@ -6,6 +6,7 @@
 #define OWPLOG_CONSOLE_HANDLER_H
 #include <unistd.h>
 #include "owplog/handlers/log_handler.h"
+#include "owplog/configuration/configuration.h"
 
 namespace owplog::handlers {
     /**
@@ -13,6 +14,8 @@ namespace owplog::handlers {
      */
     class ConsoleHandler final : public LogHandler {
         public:
+            DECLARE_CLASS_NAME(ConsoleHandler)
+
             /**
              * @brief Construct console handler behavior.
              * @param stderr_for_errors Route error and above to stderr.
@@ -21,12 +24,17 @@ namespace owplog::handlers {
              * @post Console handler configuration is fixed for instance lifetime.
              * @throws No intentional exceptions.
              */
-            ConsoleHandler(bool stderr_for_errors = true, bool suppress_captured_streams = true);
-            /** @copydoc LogHandler::write */
-            void write(const LogRecord& record, const std::string& formatted) override;
+            ConsoleHandler(const std::string& name, bool stderr_for_errors = true, bool suppress_captured_streams = true);
+
+            ConsoleHandler(const configuration::HandlerConfiguration& configuration);
             void set_stderr_descriptor(int descriptor);
             void set_stdout_descriptor(int descriptor);
 
+            [[nodiscard]]
+            std::string to_string() const noexcept override;
+        protected:
+            /** @copydoc LogHandler::handle_record */
+            void handle_record(const LogRecord& record, const std::string& pre_formatted_message) override;
         private:
             /** Whether error-level records should go to stderr. */
             bool stderr_for_errors_;

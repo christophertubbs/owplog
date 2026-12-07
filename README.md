@@ -9,7 +9,7 @@
 A solver in Fortran. A driver in Python. A library in C. Your application in C++.
 OWPLog helps their messages tell one story, with shared output rules and useful context.
 
-Built in C++17 for Linux applications, OWPLog sends accepted log records to a background worker.
+Built in C++20 for Linux applications, OWPLog sends accepted log records to a background worker.
 Your components can use its logging API, keep printing as usual, or adopt it a little at a time.
 
 [Explore the architecture](docs/ARCHITECTURE.md) · [Connect a language](docs/C_API_INTEROP_GUIDE.md) · [See a full example](examples/e2e/README.md)
@@ -106,12 +106,12 @@ void report_ready(void) {
 
 ## Build and explore
 
-Use CMake 3.20 or newer and a compiler with C++17 support. The current stream capture uses POSIX
+Use CMake 3.20 or newer and a compiler with C++20 support. The current stream capture uses POSIX
 system calls and targets Linux environments such as RHEL 8+ and Rocky Linux.
 
 ```bash
-cmake -S . -B build -DOWPLOG_BUILD_TESTS=ON -DOWPLOG_BUILD_SHARED_C_API=ON
-cmake --build build --config Release
+cmake --preset debug
+cmake --build debug
 ctest --test-dir build --output-on-failure
 ```
 
@@ -138,17 +138,19 @@ For example:
 [%(asctime)s] %(levelname)s %(name)s %(filename)s::%(lineno)d - %(message)s
 ```
 
-See [record fields and format tokens](include/owplog/log_record.hpp).
+Follow the [OWPLog configuration guide](docs/CONFIGURATION_ENGINE.md) to set up
+console and file output, choose log levels, and format messages.
 The [architecture guide](docs/ARCHITECTURE.md) shows how filters, formatters, handlers, and the router fit together.
 
 ## What's next?
 
-- **A configuration system.** Make output choices easier to manage from a file. The repository has a
-  [prototype design](docs/CONFIGURATION_ENGINE.md); a finished configuration system is future work.
-  Current applications configure logging through C++.
 - **Hopefully, an MPI handler.** MPI is a way for processes in a parallel job to exchange messages.
   The goal is to send log records to specific branches of a parallel application, with selected
   processes or ranks as destinations. This is an idea for future work, not a shipped feature.
   Current rank metadata and local record routing do not provide MPI transport.
+- **LogRouter**: A handler mechanism in `router.h` that _should_ allow log messages to be routed to different handler 
+  logic based on message values. For instance, nearly identical messages with just a different rank value may go to different handlers.
+- **JSONLFormatter**: A Formatter that will record `jsonl` records that will contain all diagnostics
+- Dedicated Posix module for simplified RAII protected file stream tee operations
 
 **Start with the output you already have. Add richer records when you're ready.**

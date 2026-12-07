@@ -7,8 +7,12 @@
 #include "owplog/log_record.hpp"
 #include "owplog/handlers/log_handler.h"
 #include "owplog/utility.hpp"
+#include "owplog/configuration/configuration.h"
 
 namespace owplog::handlers {
+    namespace {
+        using HandlerFactory = utility::GenericFactory<LogHandler, LogHandlerPtr, configuration::HandlerConfiguration>;
+    }
     /**
      * A type of log handler that directs log records to sub-handlers based on given fields
      * @tparam Args Positional arguments used to feed into factory functions for the sub-handlers
@@ -19,58 +23,19 @@ namespace owplog::handlers {
         std::string name_pattern_;
         std::vector<std::string_view> discriminators_;
         std::string discriminator_pattern_;
+        HandlerFactory handler_factory_;
 
         public:
-            class HandlerFactory {
-                public:
-                    virtual ~HandlerFactory() = default;
-                    virtual LogHandlerPtr create_handler(LogRouter& router, LogRecord record) const = 0;
-            };
+            DECLARE_CLASS_NAME(LogRouter)
+
+            LogRouter(
+                const configuration::HandlerConfiguration& configuration,
+                const HandlerFactory& factory
+            ) {
+
+            }
 
         protected:
-            std::shared_ptr<HandlerFactory> handler_factory_;
-
-            LogHandlerPtr create_handler(
-                const LogRecord& record,
-                const std::unique_lock<std::mutex>& lock
-            ) {
-                if (!lock.owns_lock()) {
-                    THROW_LOGIC_ERROR("Cannot create a handler to route to - the router is not locked");
-                }
-
-                try {
-                    std::string key = this->get_handler_key(record);
-
-                    if (this->sub_handlers_.find(key) != this->sub_handlers_.end()) {
-                        std::ostringstream error_builder;
-                        error_builder << "Cannot create a handler that abides by the following discriminators: " << " There is already a handler for it";
-                        THROW_INVALID_ARGUMENT(error_builder.str());
-                    }
-
-                    LogHandlerPtr handler = this->handler_factory_->create_handler(*this, record);
-
-                    handler->set_error_policy(this->error_policy_);
-                    handler->set_error_limit(this->error_limit_);
-                    handler->set_maximum_buffer_size(this->maximum_buffer_size_);
-                    if (this->enabled_) {
-                        handler->enable();
-                    } else {
-                        handler->disable();
-                    }
-                    this->filters_.for_each(
-                        [&handler](const LogFilterPtr& filter) {
-                            handler->add_filter(filter);
-                        }
-                    );
-
-                    this->sub_handlers_[key] = handler;
-                    return handler;
-                } catch (const std::exception& e) {
-                    std::ostringstream error_builder;
-                    error_builder << "Cannot create a handler that abides by the following discriminator pattern: " << this->discriminator_pattern_ << ": " << e.what();
-                    THROW_INVALID_ARGUMENT(error_builder.str());
-                }
-            }
 
             std::string get_handler_key(const LogRecord& record) const {
                 return format_log_record(record, this->discriminator_pattern_, "%Y%m%d_%H%M");
@@ -90,27 +55,9 @@ namespace owplog::handlers {
                 return matching_handler->second;
             }
 
+            LogHandlerPtr create_handler(const LogRecord& record, const std::unique_lock<std::mutex>& lock);
+
         public:
-            LogRouter(
-                std::string name_pattern,
-                std::vector<std::string_view> discriminators,
-                std::shared_ptr<HandlerFactory> handler_factory
-            ) {
-                this->name_pattern_ = name_pattern;
-                this->discriminators_ = discriminators;
-                this->handler_factory_ = handler_factory;
-
-                std::vector<std::string> placeholders;
-                for (const std::string_view& discriminator : this->discriminators_) {
-                    try {
-                        placeholders.push_back(RECORD_FIELD_TO_PLACEHOLDER_MAP.at(discriminator));
-                    } catch (const std::out_of_range&) {
-                        THROW_OUT_OF_RANGE("Cannot create a handler that abides by the following discriminator: " + std::string(discriminator));
-                    }
-                }
-                this->discriminator_pattern_ = utility::join_strings(placeholders, "-");
-            }
-
             LogRouter(const LogRouter& other) {
                 std::unique_lock this_lock(this->sub_handlers_lock_, std::defer_lock);
                 std::unique_lock other_lock(other.sub_handlers_lock_, std::defer_lock);
@@ -140,10 +87,10 @@ namespace owplog::handlers {
                 this->sub_handlers_.clear();
             }
 
-            void write(const LogRecord& record, const std::string& formatted) override {
+            void emit(const LogRecord& record, const std::string& formatted) override {
                 const std::string key = this->get_handler_key(record);
                 const LogHandlerPtr sub_handler = this->get_handler(record);
-                sub_handler->write(record, formatted);
+                sub_handler->emit(record, formatted);
             }
 
             void flush() override {
@@ -197,30 +144,12 @@ namespace owplog::handlers {
                 }
             }
 
-            void add_filter(LogFilterPtr filter) override {
+            void add_filter(filters::LogFilterPtr filter) override {
                 const std::lock_guard<std::mutex> lock(this->sub_handlers_lock_);
                 this->filters_.push_back(filter);
                 for (auto& [key, handler] : this->sub_handlers_) {
                     handler->add_filter(filter);
                 }
-            }
-    };
-
-    class FileHandlerFactory : public LogRouter::HandlerFactory {
-        std::filesystem::path base_path_;
-        bool append_ = false;
-
-        public:
-            FileHandlerFactory(const std::filesystem::path& base_path, const bool append) : base_path_(base_path), append_(append) {}
-            FileHandlerFactory(const std::string_view base_path, const bool append) : base_path_(base_path), append_(append) {}
-            FileHandlerFactory(const FileHandlerFactory& other) {
-                this->base_path_ = other.base_path_;
-                this->append_ = other.append_;
-            }
-            LogHandlerPtr create_handler(LogRouter& router, LogRecord record) const override {
-                const std::string filename = format_log_record(record, router.get_name_pattern(), "%Y%m%d_%H%M");
-                const std::filesystem::path log_path = this->base_path_ / filename;
-                return std::make_shared<FileHandler>(log_path, this->append_);
             }
     };
 } // owplog::handlers

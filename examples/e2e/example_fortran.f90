@@ -7,12 +7,21 @@
 ! from C or C++ using the C ABI. It emits log messages through owplog to
 ! demonstrate cross-language centralized logging.
 
+#include "owplog_macros.inc"
+
 module fortran_component_workload_mod
     use, intrinsic :: iso_c_binding
     use owplog_logger_mod
     implicit none
 
     private
+
+    ! Generated change: requires further review.
+    ! Capture the filename once so logging macros do not expand an absolute
+    ! path on the same physical line as all the other logging arguments.
+    ! The adjacent macro include expects this name in the calling scope.
+    character(len=*), parameter :: owplog_source_file = &
+        __FILE__
 
     public :: fortran_component_emit_logs
     public :: fortran_component_run_fake_model
@@ -27,23 +36,17 @@ contains
         ! This is intentionally tiny and exists as a smoke test for basic
         ! Fortran-to-C/C++ logging behavior.
 
-        integer(c_int) :: sublogger_handle
+        ! Generated change: requires further review.
+        ! A short identifier keeps the expanded macro call below 132 columns.
+        ! Ordinary Fortran continuation is valid here, outside macro arguments.
+        character(len=*), parameter :: macro_message = &
+            "Here is an example of a log message via a macro in Fortran"
 
         call owplog_log( &
                 OWPLOG_LOG_INFO, &
                 "e2e.fortran", &
                 "message from Fortran component" &
                 )
-
-        sublogger_handle = owplog_add_sublogger("e2e.fortran.sublogger")
-
-        if (sublogger_handle > 0_c_int) then
-            call owplog_log_sublogger( &
-                    OWPLOG_LOG_WARNING, &
-                    sublogger_handle, &
-                    "warning via Fortran sublogger handle" &
-                    )
-        end if
 
         call owplog_log_ex( &
                 OWPLOG_LOG_INFO, &
@@ -54,6 +57,8 @@ contains
                 function_name="fortran_component_emit_logs", &
                 rank_value=-1_c_int &
                 )
+
+        OWPLOG_INFO("e2e.fortran", macro_message)
     end subroutine fortran_component_emit_logs
 
 

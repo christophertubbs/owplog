@@ -31,15 +31,6 @@ module owplog_logger_mod
 
   !> Raw C ABI bindings.
   interface
-    !> Register a named sublogger and return its handle.
-    !> @param sublogger_name Null-terminated C string.
-    !> @return Positive handle on success; 0 on failure.
-    function owplog_logger_add_sublogger(sublogger_name) bind(C, name="owplog_logger_add_sublogger") result(handle)
-      import :: c_char, c_int
-      character(kind=c_char), dimension(*) :: sublogger_name
-      integer(c_int) :: handle
-    end function
-
     !> Emit one record using explicit logger name.
     !> @param level Numeric log level.
     !> @param logger_name Null-terminated C logger name.
@@ -48,17 +39,6 @@ module owplog_logger_mod
       import :: c_int, c_char
       integer(c_int), value :: level
       character(kind=c_char), dimension(*) :: logger_name
-      character(kind=c_char), dimension(*) :: message
-    end subroutine
-
-    !> Emit one record using sublogger handle.
-    !> @param level Numeric log level.
-    !> @param sublogger_handle Handle returned by `owplog_logger_add_sublogger`.
-    !> @param message Null-terminated C message text.
-    subroutine owplog_logger_log_sublogger(level, sublogger_handle, message) bind(C, name="owplog_logger_log_sublogger")
-      import :: c_int, c_char
-      integer(c_int), value :: level
-      integer(c_int), value :: sublogger_handle
       character(kind=c_char), dimension(*) :: message
     end subroutine
 
@@ -97,20 +77,6 @@ contains
     cs(n + 1) = c_null_char
   end function owplog_to_c_string
 
-  !> Register a sublogger and return its handle.
-  !> @param sublogger_name Sublogger name in Fortran string form.
-  !> @return Positive handle on success; 0 on failure.
-  !> @pre `sublogger_name` should not be blank.
-  !> @post Handle may be reused in `owplog_log_sublogger`.
-  function owplog_add_sublogger(sublogger_name) result(handle)
-    character(len=*), intent(in) :: sublogger_name
-    integer(c_int) :: handle
-    character(kind=c_char), allocatable :: c_name(:)
-
-    c_name = owplog_to_c_string(sublogger_name)
-    handle = owplog_logger_add_sublogger(c_name)
-  end function owplog_add_sublogger
-
   !> Submit one log message with explicit logger name.
   !> @param level Numeric level constant (for example `OWPLOG_LOG_INFO`).
   !> @param logger_name Logical logger name.
@@ -127,22 +93,6 @@ contains
     c_msg = owplog_to_c_string(message)
     call owplog_logger_log(level, c_logger, c_msg)
   end subroutine owplog_log
-
-  !> Submit one log message with sublogger handle.
-  !> @param level Numeric level constant.
-  !> @param sublogger_handle Handle from `owplog_add_sublogger`.
-  !> @param message Message payload.
-  !> @pre None.
-  !> @post Invalid handles are mapped to default logger name by C ABI implementation.
-  subroutine owplog_log_sublogger(level, sublogger_handle, message)
-    integer(c_int), intent(in) :: level
-    integer(c_int), intent(in) :: sublogger_handle
-    character(len=*), intent(in) :: message
-    character(kind=c_char), allocatable :: c_msg(:)
-
-    c_msg = owplog_to_c_string(message)
-    call owplog_logger_log_sublogger(level, sublogger_handle, c_msg)
-  end subroutine owplog_log_sublogger
 
   !> Submit one log message with explicit metadata fields.
   !> @param level Numeric level constant.

@@ -1,0 +1,25 @@
+# Generated code: requires further review.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "owplog"
+version = "0.1.0"
+description = "Python logging integration for the owplog C ABI"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+]
+
+# Retain the existing source layout while installing an ordinary owplog package.
+# Native binaries are added to the wheel's build tree by setup.py, not copied
+# into this source directory or fetched during installation.
+[tool.setuptools]
+packages = ["owplog"]
+package-dir = {owplog = "."}
+include-package-data = false
+

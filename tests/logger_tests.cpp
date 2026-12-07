@@ -1,8 +1,9 @@
 #include "owplog/c_api.h"
 #include "owplog/owplog.h"
-#include "owplog/handlers/log_handler.h"
-#include "owplog/handlers/console_handler.h"
-#include "owplog/handlers/file_handler.h"
+#include "owplog/handlers/handlers.h"
+#include "owplog/filters/filters.h"
+#include "owplog/formatters/formatters.h"
+#include "owplog/utility.hpp"
 
 #include <gtest/gtest.h>
 
@@ -21,21 +22,41 @@ namespace {
  * @brief Test sink that only counts writes.
  */
 class CountingSink final : public owplog::handlers::LogHandler {
-public:
-    /** @brief Increment count for each delivered record. */
-    void write(const owplog::LogRecord&, const std::string&) override {
-        ++count_;
-    }
+    public:
+        DECLARE_CLASS_NAME(CountingSink);
 
-    /** @brief Read current write count. */
-    int count() const {
-        return count_.load();
-    }
+        explicit CountingSink(const owplog::configuration::HandlerConfiguration& configuration) {
+            this->name_ = configuration.name;
+        }
 
-private:
-    /** Atomic counter tracking observed writes. */
-    std::atomic<int> count_{0};
+        /** @brief Read current write count. */
+        int count() const {
+            return count_.load();
+        }
+        [[nodiscard]]
+        std::string to_string() const noexcept override {
+            return get_class_name() + " Named '" + this->name() + "', Count=" + std::to_string(this->count());
+        }
+    protected:
+        /** @brief Increment count for each delivered record. */
+        void handle_record(const owplog::LogRecord&, const std::string& pre_formatted_message) override {
+            ++count_;
+        }
+
+    private:
+        /** Atomic counter tracking observed writes. */
+        std::atomic<int> count_{0};
 };
+
+    REGISTER_LOG_HANDLER(CountingSink);
+
+    [[nodiscard]]
+    owplog::configuration::HandlerConfiguration get_counting_configuration() {
+        return {
+            .name = "Counter",
+            .class_name = CountingSink::get_class_name()
+        };
+    }
 
 /**
  * @brief Construct unique temp file path for test output.
@@ -48,16 +69,18 @@ std::filesystem::path temp_log_path(const std::string& name) {
     return std::filesystem::temp_directory_path() / (name + "_" + std::to_string(now) + ".log");
 }
 
+    void make_temp_log_path(const std::string& name, std::filesystem::path& created_path) {
+        const auto now = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+        created_path = std::filesystem::temp_directory_path() / (name + "_" + std::to_string(now) + ".log");
+    }
+
 } // namespace
 
 TEST(LoggerTest, HandlesConcurrentLogging) {
-    auto sink = std::make_shared<CountingSink>();
-    const auto configuration = owplog::LoggerConfigurationArguments{
-        .format="%(thread)d %(name)s %(levelname)s %(message)s",
-        .handlers = std::vector<owplog::handlers::LogHandlerPtr>{sink},
-        .level = owplog::LogLevel::Trace,
-    };
-    owplog::Logger logger = owplog::Logger(configuration);
+    owplog::configuration::HandlerConfiguration handler_config = get_counting_configuration();
+    std::shared_ptr<CountingSink> handler = std::make_shared<CountingSink>(handler_config);
+    owplog::core::LoggerPtr logger = std::make_shared<owplog::Logger>();
+    logger->add_handler(handler);
 
     // Number of producer threads used for concurrency coverage.
     constexpr int thread_count = 8;
@@ -67,14 +90,13 @@ TEST(LoggerTest, HandlesConcurrentLogging) {
     std::vector<std::thread> threads;
     threads.reserve(thread_count);
     for (int t = 0; t < thread_count; ++t) {
-        threads.emplace_back([t, &sink, &logger]() {
+        threads.emplace_back([t, &handler, &logger]() {
             for (int i = 0; i < per_thread; ++i) {
                 std::ostringstream message_builder;
-                message_builder << "Thread " << t << " message " << i << ", with " << sink->count() << " writes so far";
-                logger.log(
+                message_builder << "Thread " << t << " message " << i << ", with " << handler->count() << " writes so far";
+                logger->log(
                     owplog::LogLevel::Info,
-                    message_builder.str(),
-                    "HandlesConcurrentLogging"
+                    message_builder.str()
                 );
             }
         });
@@ -84,56 +106,83 @@ TEST(LoggerTest, HandlesConcurrentLogging) {
         th.join();
     }
 
-    logger.shutdown();
-    //owplog::Logger::flush();
-    EXPECT_EQ(sink->count(), thread_count * per_thread);
+    EXPECT_EQ(handler->count(), thread_count * per_thread);
 }
 
 TEST(LoggerTest, AppliesLevelFilter) {
-    auto sink = std::make_shared<CountingSink>();
-    const auto configuration = owplog::LoggerConfigurationArguments{
-        .format="%(thread)d %(name)s %(levelname)s %(message)s",
-        .handlers = std::vector<owplog::handlers::LogHandlerPtr>{sink},
+    owplog::configuration::HandlerConfiguration handler_config = get_counting_configuration();
+    auto sink = std::make_shared<CountingSink>(handler_config);
+
+    const auto configuration = owplog::configuration::LoggerConfiguration{
+        .name ="AppliesLevelFilterLogger",
         .level = owplog::LogLevel::Trace,
     };
-    owplog::Logger logger = owplog::Logger(configuration);
-    logger.add_filter(std::make_shared<owplog::LevelFilter>(owplog::LogLevel::Warning));
+    owplog::Logger logger = owplog::Logger();
+    logger.add_handler(sink);
 
-    logger.log(owplog::LogLevel::Info, "not-kept", "test");
-    logger.log(owplog::LogLevel::Warning, "kept", "test");
-    logger.log(owplog::LogLevel::Error, "kept-too", "test");
-    logger.shutdown();
+    owplog::configuration::FilterConfiguration filter_configuration{};
+    filter_configuration.name = "AppliesLevelFilterFilter";
+    filter_configuration.class_name = owplog::filters::LevelFilter::get_class_name();
+    filter_configuration.set<std::string>("level", owplog::log_level_to_string(owplog::LogLevel::Warning));
+
+    owplog::filters::LogFilterPtr filter = owplog::filters::filter_registry().build(filter_configuration);
+    logger.add_filter(filter);
+
+    logger.log(owplog::LogLevel::Info, "not-kept");
+    logger.log(owplog::LogLevel::Warning, "kept");
+    logger.log(owplog::LogLevel::Error, "kept-too");
 
     EXPECT_EQ(sink->count(), 2);
+}
+
+owplog::configuration::LoggingDictConfiguration make_basic_config(
+    const std::filesystem::path& path_to_file_output
+) {
+    owplog::configuration::HandlerConfiguration handler_configuration = {
+        .name = owplog::configuration::DEFAULT_HANDLER_NAME,
+        .class_name = owplog::handlers::FileHandler::get_class_name()
+    };
+    handler_configuration.set("path", std::string(path_to_file_output));
+    owplog::configuration::FormatterConfiguration formatter_configuration = {
+        .name = owplog::configuration::DEFAULT_FORMATTER_NAME,
+        .format="[%(asctime)s] %(levelname)s rank=%(rank)d lang=%(language)s %(filename)s:%(lineno)d %(funcName)s - %(message)s"
+    };
+
+    return {
+        .formatters = {
+                {formatter_configuration.name, formatter_configuration}
+        },
+        .handlers = {
+                {handler_configuration.name, handler_configuration}
+        },
+        .root = {
+            .name = "root",
+            .handlers = {handler_configuration.name}
+        }
+    };
 }
 
 TEST(LoggerTest, CApiWritesToFile) {
     // Output path used by upstream logger sink.
     const auto path = temp_log_path("owplog_c_api");
-    const auto configuration = owplog::LoggerConfigurationArguments{
-        .filename = path,
-        .format="%(filename)s:%(lineno)d %(funcName)s rank=%(rank)d lang=%(language)s %(message)s",
-        .force = true,
-        .level = owplog::LogLevel::Trace,
-    };
-    owplog::basicConfig(configuration);
+    const auto configuration = make_basic_config(path);
 
-    const owplog_sublogger_handle handle = owplog_logger_add_sublogger("c.test.sub");
-    ASSERT_GT(handle, 0);
-
-    owplog_logger_log(OWPLOG_LOG_INFO, "c.test", "hello from c abi");
-    owplog_logger_log_sublogger(OWPLOG_LOG_INFO, handle, "hello from sublogger handle");
-    const owplog_log_meta meta{"unit_test.c", 321, "test_fn", "python", 7};
-    owplog_logger_log_ex(OWPLOG_LOG_INFO, "c.test.meta", "hello from ex", &meta);
-
-    owplog::shutdown();
+    {
+        owplog::utility::ScopeHandler scope{
+            owplog::configure,
+            owplog::shutdown,
+            configuration
+        };
+        owplog_logger_log(OWPLOG_LOG_INFO, "c.test", "hello from c abi");
+        constexpr owplog_log_meta meta{"unit_test.c", 321, "test_fn", "python", 7};
+        owplog_logger_log_ex(OWPLOG_LOG_INFO, "c.test.meta", "hello from ex", &meta);
+    }
 
     std::ifstream in(path);
     ASSERT_TRUE(in.is_open());
     // Entire file content used for substring assertion.
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     EXPECT_NE(content.find("hello from c abi"), std::string::npos);
-    EXPECT_NE(content.find("hello from sublogger handle"), std::string::npos);
     EXPECT_NE(content.find("unit_test.c:321"), std::string::npos);
     EXPECT_NE(content.find("test_fn"), std::string::npos);
     EXPECT_NE(content.find("rank=7"), std::string::npos);
@@ -144,25 +193,40 @@ TEST(LoggerTest, CApiWritesToFile) {
 
 TEST(LoggerTest, CapturesStdout) {
     // Output path used for stdout capture assertions.
-    const auto path = temp_log_path("owplog_capture");
-    const auto configuration = owplog::LoggerConfigurationArguments{
-        .filename = path,
-        .format="%(thread)d %(name)s %(levelname)s %(message)s",
-        .level = owplog::LogLevel::Trace,
+    std::filesystem::path path;
+    owplog::utility::ScopeHandler output_file_scope{
+        make_temp_log_path,
+        [&path]() -> void {
+            std::error_code removal_error;
+            std::filesystem::remove(path, removal_error);
+        },
+        "owplog_capture",
+        path
     };
-    owplog::Logger logger = owplog::Logger(configuration);
 
-    std::printf("captured-line-from-stdout\n");
-    std::fflush(stdout);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    logger.shutdown();
+    const auto configuration = make_basic_config(path);
+    const std::string message_to_capture{"captured-line-from-stdout"};
+
+    {
+        owplog::utility::ScopeHandler scope{
+            owplog::configure,
+            owplog::shutdown,
+            configuration
+        };
+
+        std::printf("%s\n", message_to_capture.c_str());
+        std::fflush(stdout);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+        EXPECT_TRUE(std::filesystem::exists(path)) << "File does not exist before shutdown: " << path;
+    }
+
+    ASSERT_TRUE(std::filesystem::exists(path)) << "File does not exist after shutdown.";
 
     std::ifstream in(path);
     ASSERT_TRUE(in.is_open());
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    EXPECT_NE(content.find("captured-line-from-stdout"), std::string::npos);
-
-    std::filesystem::remove(path);
+    EXPECT_NE(content.find(message_to_capture), std::string::npos);
 }
 
 TEST(LoggerTest, FormatterSupportsRankToken) {
@@ -172,10 +236,13 @@ TEST(LoggerTest, FormatterSupportsRankToken) {
     record.level = owplog::LogLevel::Info;
     record.logger_name = "rank.test";
     record.message = "hello";
-    record.thread_id = std::this_thread::get_id();
+    std::ostringstream thread_id_stream;
+    thread_id_stream << std::this_thread::get_id();
+    record.thread_id = thread_id_stream.str();
+
     record.rank = 42;
 
-    owplog::PatternFormatter formatter("%(name)s rank=%(rank)d %(message)");
+    owplog::formatters::PatternFormatter formatter("%(name)s rank=%(rank)d %(message)");
     const std::string formatted = formatter.format(record);
 
     EXPECT_NE(formatted.find("rank=42"), std::string::npos);

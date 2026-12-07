@@ -1,0 +1,35 @@
+{
+    "handlers": {
+        "console": {
+            "formatter": "default",
+            "name": "console",
+            "level": "INFO"
+        },
+        "file": {
+            "formatter": "default",
+            "name": "file",
+            "class": "FileHandler",
+            "level": "TRACE",
+            "path": "./End2End.log"
+        }
+    },
+    "filters": {
+        "info_only_filter": {
+            "name": "info_only_filter",
+            "class": "LevelFilter",
+            "level": "INFO"
+        }
+    },
+    "root": {
+        "formatter": "default",
+        "handlers": ["file", "console"]
+    },
+    "loggers": {},
+    "formatters": {
+        "default": {
+            "name": "default",
+            "format": "[%(asctime)s / %(elapsed)s] %(levelname)s %(name)s %(filename)s::%(funcName)s#%(lineno)d - %(message)s",
+            "datefmt": "%Y-%m-%d %H:%M:%S%z"
+        }
+    }
+}

@@ -296,17 +296,21 @@ class OWPLogAPI:
             AttributeError: If expected symbols are missing from the shared library.
         """
         self._lib.owplog_logger_log.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p]
+        # Generated change: requires further review. Both C functions return
+        # void; ctypes otherwise assumes an integer return value.
+        self._lib.owplog_logger_log.restype = None
         self._lib.owplog_logger_log_ex.argtypes = [
             ctypes.c_int,
             ctypes.c_char_p,
             ctypes.c_char_p,
             ctypes.c_void_p,
         ]
+        self._lib.owplog_logger_log_ex.restype = None
 
     @classmethod
     def shared(
         cls,
-        explicit_library_path: typing.Optional[str],
+        explicit_library_path: typing.Optional[str] = None,
         library_path: typing.Optional[str] = None,
         build_dir: typing.Optional[str] = None
     ) -> "OWPLogAPI":

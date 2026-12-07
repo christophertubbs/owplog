@@ -18,11 +18,67 @@
 #include <functional>
 #include <regex>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <chrono>
-#include <unistd.h>
+#include <iomanip>
+#include <concepts>
+#include <source_location>
+
+#include "owplog/concepts.h"
 
 namespace owplog::utility {
+    /**
+     * @brief Remove characters from both the front and back of text
+     * @param text The text to remove characters from
+     * @param characters_to_remove The characters to remove. Defaults to whitespace
+     * @return A string with the characters removed from `text`
+     */
+    [[nodiscard]]
+    inline std::string strip(const std::string_view& text, const std::string_view& characters_to_remove = " \t\n\r\v\f") {
+        const std::size_t first = text.find_first_not_of(characters_to_remove);
+
+        if (first == std::string_view::npos) {
+            return std::string(text);
+        }
+
+        const std::size_t last = text.find_last_not_of(characters_to_remove);
+        return std::string(text.substr(first, last - first + 1));
+    }
+
+    /**
+     * Checks if the value is equal to one of the possible values
+     *
+     * @tparam T
+     * @tparam Option
+     * @param value The value to test
+     * @param option A value that may be equal to the value
+     * @return True if there is at least one option equal to the given value
+     */
+    template<typename T, typename... Option>
+    [[nodiscard]]
+    bool is_one_of(const T& value, const Option&... option) {
+        return ((value == option) || ...);
+    }
+
+    /**
+     * @brief Create a copy of text in all lower case characters
+     * @param text The text to convert to lower case
+     * @return A copy of `text` in all lower case
+     */
+    [[nodiscard]]
+    inline std::string lowercase(const std::string_view text) {
+        std::string lowercase_string(text);
+        std::ranges::transform(
+            lowercase_string,
+            lowercase_string.begin(),
+            [](const unsigned char character) -> char {
+                return static_cast<char>(std::tolower(character));
+            }
+        );
+        return lowercase_string;
+    }
+
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
 
@@ -183,7 +239,7 @@ namespace owplog::utility {
         public:
             TrackedDispatch(ValueType value, DispatchQueue<ValueType>* queue) : queue_{queue}, value_(std::move(value)) {}
             TrackedDispatch(TrackedDispatch&& other) noexcept : queue_(other.queue_), value_(std::move(other.value_)) {
-                // The other queue_ has to be set to null or else the completion will be marke
+                // The other queue_ has to be set to null or else the completion will be marked
                 other.queue_ = nullptr;
             }
             TrackedDispatch& operator=(TrackedDispatch&& other) noexcept {
@@ -251,6 +307,10 @@ namespace owplog::utility {
             }
     };
 
+    /**
+     * @brief A Thread-safe vector
+     * @tparam ValueType The type of value to add to the list
+     */
     template<typename ValueType>
     class ProtectedVector {
         public:
@@ -344,7 +404,7 @@ namespace owplog::utility {
                 }();
 
                 return callback(copy);
-            };
+            }
 
             template<typename Transformer, class... Args>
             auto on_index(size_t index, Transformer callback, Args&&... args) const {
@@ -354,7 +414,7 @@ namespace owplog::utility {
                 }();
 
                 return callback(copy, std::forward<Args>(args)...);
-            };
+            }
 
             template<typename Selector, typename Callback>
             void on_selected(Selector selector, Callback callback) const {
@@ -387,7 +447,7 @@ namespace owplog::utility {
                 callback(this->data_.front());
 
                 return true;
-            };
+            }
 
             ValueType copy_value(int index) const {
                 ValueType copy = [&] {
@@ -408,7 +468,7 @@ namespace owplog::utility {
                 callback(this->data_.front(), std::forward<Args>(args)...);
 
                 return true;
-            };
+            }
 
             template<typename Transformer>
             auto on_back(Transformer callback) const {
@@ -458,7 +518,7 @@ namespace owplog::utility {
             void clear() noexcept {
                 std::lock_guard<std::shared_mutex> lock(this->lock_);
                 this->data_.clear();
-            };
+            }
 
             void push_back(const ValueType& value) {
                 std::lock_guard<std::shared_mutex> lock(this->lock_);
@@ -587,7 +647,72 @@ namespace owplog::utility {
         return result;
     }
 
-    [[noreturn]] inline void throw_error(
+    template<typename M, typename K>
+    requires concepts::FindableMapping<M, K> && concepts::SharedPointer<typename M::mapped_type>
+    [[nodiscard]]
+    M::mapped_type find_shared_value(const M& mapping, const K& key) {
+        typename M::const_iterator iterator = mapping.find(key);
+
+        if (iterator == mapping.end()) {
+            return nullptr;
+        }
+
+        return iterator->second;
+    }
+
+    template<typename M, typename K>
+    requires concepts::FindableMapping<M, K> && std::copy_constructible<typename M::mapped_type>
+    [[nodiscard]]
+    std::optional<typename M::mapped_type> find_value(
+        const M& mapping,
+        const K& key
+    ) {
+        typename M::const_iterator iterator = mapping.find(key);
+
+        if (iterator == mapping.end()) {
+            return std::nullopt;
+        }
+
+        return iterator->second;
+    }
+
+    template<typename T>
+    [[nodiscard]] T get_or(const std::map<std::string, T>& mapping, const std::string& key, const T& default_value) {
+        const auto& iterator = mapping.find(key);
+
+        if (iterator == mapping.end()) {
+            return default_value;
+        }
+
+        return iterator->second;
+    }
+
+    inline std::string format_message(
+        const std::string_view message_template,
+        const std::vector<std::pair<std::string, std::string>>& context
+    ) {
+        std::string message = std::string(message_template);
+        for (const auto& [field, value] : context) {
+            message = replace_all_text(message, field, value);
+        }
+        return message;
+    }
+
+    /**
+     * Throw an error with a formatted error message
+     *
+     * @p error_type is passed as a string rather than a template so the type may be in the message
+     *
+     * @param error_type The name of the type of error to throw
+     * @param error_message The core message to transmit
+     * @param file The file where the error occurred
+     * @param line The line in the file where the error occurred
+     * @param function The name of the function where the error occurred
+     * @param message_format The format to write the message in
+     * @throws std::exception Throws the type of error defined if it is handled
+     */
+    [[noreturn]]
+    inline void throw_error(
         const std::string& error_type,
         const std::string& error_message,
         const std::string& file,
@@ -595,50 +720,34 @@ namespace owplog::utility {
         const std::string& function,
         const std::string& message_format = "%(message)s"
     ) {
-        std::string formatted_message = replace_all_text(
+        const std::string formatted_message = format_message(
             message_format,
-            "%(message)s",
-            error_message
-        );
-        formatted_message = replace_all_text(
-            formatted_message,
-            "%(lineno)d",
-            std::to_string(line)
-        );
-
-        formatted_message = replace_all_text(
-            formatted_message,
-            "%(filename)s",
-            file
+            {
+                {"%(message)s", error_message},
+                {"%(lineno)d", std::to_string(line)},
+                {"%(filename)s", file},
+                {"%(funcName)s", function},
+                {"%(exc_info)s", error_type}
+            }
         );
 
-        formatted_message = replace_all_text(
-            formatted_message,
-            "%(funcName)s",
-            function
-        );
+        const std::string type_of_error = lowercase(error_type);
 
-        formatted_message = replace_all_text(
-            formatted_message,
-            "%(exc_info)s",
-            error_type
-        );
-
-        if (error_type == "logic_error") {
+        if (is_one_of(type_of_error, "std::logic_error", "logic_error")) {
             throw std::logic_error(formatted_message);
         }
 
-        if (error_type == "invalid_argument") {
+        if (is_one_of(type_of_error, "invalid_argument", "std::invalid_argument")) {
             throw std::invalid_argument(formatted_message);
         }
 
-        if (error_type == "out_of_range") {
+        if (is_one_of(type_of_error, "out_of_range", "std::out_of_range")) {
             throw std::out_of_range(formatted_message);
         }
-        if (error_type == "domain_error") {
+        if (is_one_of(error_type, "std::domain_error", "domain_error")) {
             throw std::domain_error(formatted_message);
         }
-        if (error_type == "length_error") {
+        if (is_one_of(error_type, "std::length_error", "length_error")) {
             throw std::length_error(formatted_message);
         }
 
@@ -657,22 +766,209 @@ namespace owplog::utility {
         throw std::runtime_error(formatted_message);
     }
 
+    [[noreturn]]
+    inline void throw_error(
+        const std::string_view error_type,
+        const std::string_view error_message,
+        const std::string_view message_format = "%(message)s",
+        const std::source_location& location = std::source_location::current()
+    ) {
+        throw_error(
+            std::string(error_type),
+            std::string(error_message),
+            location.file_name(),
+            location.line(),
+            location.function_name(),
+            std::string(message_format)
+        );
+    }
+
+    /**
+     * @brief Optional source location metadata for a log call.
+     *
+     * The difference between this and std::source_location is that std::source_location can't be created manually
+     *
+     * @note Empty strings / zero line indicate unavailable source data.
+     */
+    struct SourceLocation {
+        /** Source filename. */
+        std::string file;
+        /** Source line number. */
+        int line = 0;
+        /** Source function name. */
+        std::string function;
+
+        static SourceLocation from_source_location(const std::source_location& location) {
+            return {
+                .file = location.file_name(),
+                .line = static_cast<int>(location.line()),
+                .function = location.function_name()
+            };
+        }
+    };
+
+    /**
+     * @brief A factory that can generate shared pointers of type C based on passed configurations
+     * @tparam C The type of object to create
+     * @tparam C_PTR The type of pointer that will be created
+     * @tparam CFG The type of configuration to use
+     */
+    template<typename C, typename C_PTR, typename CFG>
+    requires owplog::concepts::SharedPointerFactory<C, C_PTR, CFG>
+    class GenericFactory {
+        public:
+            GenericFactory() = default;
+            using Creator = std::function<C_PTR(const CFG&)>;
+            using DirectCreator = C(const CFG&);
+
+            static GenericFactory& instance() {
+                static GenericFactory factory;
+                return factory;
+            }
+
+            /**
+             * @brief Register a factory function accessible with the given name
+             * Use this function if more advanced logic is needed to build an object beyond just providing the configuration
+             * @param name A class identifier for the object to build
+             * @param constructor A function that takes the proper config and builds a pointer for this type
+             */
+            void register_factory(std::string name, Creator constructor) {
+                const auto [iterator, inserted] = this->creators_.emplace(
+                    std::move(name),
+                    std::move(constructor)
+                );
+            }
+
+            void register_factory(std::string name, DirectCreator constructor) {
+                this->register_factory(
+                    name,
+                    [&constructor](const CFG& configuration) -> C_PTR {
+                        return std::make_shared<constructor>(configuration);
+                    }
+                );
+            }
+
+            /**
+             * @brief Register a factory that will create a pointer for type T associate with the given name
+             * Use this function if no special logic is needed to create the pointer aside from the configuration
+             * @tparam T The type of the object that will be created
+             * @param name The name that can be used to reference this type
+             */
+            template<typename T> requires std::derived_from<T, C>
+            void register_type(std::string name) {
+                this->register_factory(
+                    std::move(name),
+                    [](const CFG& configuration) -> C_PTR {
+                        return std::make_shared<T>(configuration);
+                    }
+                );
+            }
+
+            template<typename T> requires concepts::ChildHasClassName<C, T>
+            void register_type() {
+                this->template register_type<T>(T::get_class_name());
+            }
+
+            template<typename T> requires concepts::ChildHasClassName<C, T>
+            void register_default_type() {
+                this->template register_type<T>();
+                this->set_default_class_name(T::get_class_name());
+            }
+
+            /**
+             * @brief create an object based solely on a configuration
+             * @details A factory with a name matching the the configuration's `class_name` value must be present
+             * @param configuration A configuration that may be used to create an object
+             * @return A new @p C_PTR
+             * @throws std::invalid_argument if there is not a matching factory
+             */
+            C_PTR build(const CFG& configuration) {
+                std::string class_name = configuration.class_name;
+
+                if (class_name.empty()) {
+                    if (this->default_class_name_.empty()) {
+                        throw std::invalid_argument(
+                            "Cannot construct an object. No class name was given and no default class name was established."
+                        );
+                    }
+                    class_name = this->default_class_name_;
+                }
+                const auto iterator = this->creators_.find(class_name);
+
+                if (iterator == this->creators_.end()) {
+                    throw std::invalid_argument(std::string("No class of '") + class_name + "' could be found.");
+                }
+                return iterator->second(configuration);
+            }
+
+            /**
+             * @brief Set a default constructor for an object that may be created with no parameters
+             * @param default_constructor A function that will create a pointer to a new @p C
+             */
+            void set_default_constructor(const std::function<C_PTR()>& default_constructor) {
+                this->default_constructor_ = default_constructor;
+            }
+
+            /**
+             * @brief Create a default object if one was registered
+             * @return A pointer to a new object of @p C
+             * @throws std::logic_error If no default constructor has been created.
+             */
+            C_PTR create_default() {
+                if (this->default_constructor_) {
+                    return this->default_constructor_();
+                }
+                throw std::logic_error("Cannot build a default log object - None have been registered");
+            }
+
+            void set_default_class_name(const std::string& class_name) {
+                if (not this->creators_.contains(class_name)) {
+                    throw std::invalid_argument(
+                        "Cannot set the default class as '" + class_name + "' - it is not registered."
+                    );
+                }
+                this->default_class_name_ = class_name;
+            }
+        private:
+            std::unordered_map<std::string, Creator> creators_ = {};
+            std::string default_class_name_;
+            std::function<C_PTR()> default_constructor_;
+    };
+
+    template<typename End> requires std::invocable<End&>
+    class ScopeHandler {
+        [[no_unique_address]] End end_function_;
+
+        public:
+            template<typename Start, typename... Args>
+                requires std::invocable<Start, Args...>
+            explicit ScopeHandler(
+                Start&& start_function,
+                End end_function,
+                Args&&... args
+            ) : end_function_(std::move(end_function)) {
+                std::invoke(
+                    std::forward<Start>(start_function),
+                    std::forward<Args>(args)...
+                );
+            }
+            ~ScopeHandler() noexcept {
+                std::invoke(this->end_function_);
+            }
+
+            ScopeHandler(const ScopeHandler&) = delete;
+            ScopeHandler& operator=(const ScopeHandler&) = delete;
+            ScopeHandler(ScopeHandler&&) = delete;
+            ScopeHandler& operator=(ScopeHandler&&) = delete;
+    };
+
 }
-#define DEFAULT_ERROR_FORMAT "%(filename)s %(funcName)s#%(lineno)d %(exc_info)s: %(message)s"
-#define RUNTIME_ERROR(message, fmt) owplog::utility::throw_error("runtime_error", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_RUNTIME_ERROR(message) owplog::utility::throw_error("runtime_error", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
-#define LOGIC_ERROR(message, fmt) owplog::utility::throw_error("logic_error", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_LOGIC_ERROR(message) owplog::utility::throw_error("logic_error", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
-#define INVALID_ARGUMENT(message, fmt) owplog::utility::throw_error("invalid_argument", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_INVALID_ARGUMENT(message) owplog::utility::throw_error("invalid_argument", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
-#define OUT_OF_RANGE(message, fmt) owplog::utility::throw_error("out_of_range", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_OUT_OF_RANGE(message) owplog::utility::throw_error("out_of_range", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
-#define DOMAIN_ERROR(message, fmt) owplog::utility::throw_error("domain_error", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_DOMAIN_ERROR(message) owplog::utility::throw_error("domain_error", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
-#define LENGTH_ERROR(message, fmt) owplog::utility::throw_error("length_error", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_LENGTH_ERROR(message) owplog::utility::throw_error("length_error", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
-#define OVERFLOW_ERROR(message, fmt) owplog::utility::throw_error("overflow_error", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_OVERFLOW_ERROR(message) owplog::utility::throw_error("overflow_error", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
-#define UNDERFLOW_ERROR(message, fmt) owplog::utility::throw_error("underflow_error", message, __FILE__, __LINE__, __func__, fmt)
-#define THROW_UNDERFLOW_ERROR(message) owplog::utility::throw_error("underflow_error", message, __FILE__, __LINE__, __func__, DEFAULT_ERROR_FORMAT)
+
+// NOLINTNEXTLINE(bugprone-macro-parentheses)
+#define DECLARE_CLASS_NAME(ClassType) \
+    [[nodiscard]] \
+    static const std::string& get_class_name() { \
+        static const std::string name{#ClassType}; \
+        return name; \
+    }
 #endif //OWPLOG_UTILITY_H

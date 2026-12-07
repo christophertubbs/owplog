@@ -1,218 +1,68 @@
 #include "owplog/core/logger.h"
-#include "owplog/formatter.hpp"
-#include "owplog/handlers/log_handler.h"
+#include "owplog/formatters/formatters.h"
+#include "owplog/handlers/handlers.h"
 
 #include <algorithm>
-#include <atomic>
 #include <memory>
 #include <utility>
 #include <thread>
-
-#include "owplog/owplog.h"
-#include "owplog/handlers/file_handler.h"
-#include "owplog/handlers/console_handler.h"
+#include <ranges>
 
 namespace owplog::core {
-    bool Logger::is_configured() const {
+    bool Logger::is_configured() const noexcept {
         std::lock_guard lock(this->state_mutex_);
-        return this->is_configured_;
-    }
-
-    void Logger::configure(const LoggerConfigurationArguments& configuration) {
-        this->configure_internal(configuration);
-    }
-
-    void Logger::configure_internal(const LoggerConfigurationArguments& configuration) {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
-        if (is_configured_ && !configuration.force) {
-            return;
-        }
-        if (configuration.level.has_value()) {
-            this->level_ = configuration.level.value();
-        }
-
-        if (configuration.handlers.has_value() && !configuration.handlers->empty() && configuration.filename.has_value()) {
-            THROW_INVALID_ARGUMENT("Cannot specify both handlers and filename");
-        }
-
-        if (configuration.handlers.has_value() && !configuration.handlers->empty()) {
-            this->handlers_.clear();
-            for (const auto& handler : *configuration.handlers) {
-                this->handlers_.push_back(handler);
-            }
-        } else if (configuration.filename.has_value()) {
-            this->handlers_.clear();
-            this->handlers_.push_back(
-                std::make_shared<handlers::FileHandler>(configuration.filename.value())
-            );
-        }
-
-        if (configuration.format.has_value()) {
-            this->formatter_ = std::make_shared<PatternFormatter>(configuration.format.value());
-        }
-
-        if (configuration.datefmt.has_value()) {
-            this->datefmt = configuration.datefmt.value();
-        }
-    }
-
-    /** @brief Construct logger with default info level and pattern formatter. */
-    Logger::Logger(const LoggerConfigurationArguments& configuration)
-    {
-        if (configuration.format.has_value()) {
-            this->formatter_ = std::make_shared<PatternFormatter>(configuration.format.value());
-        } else if (!this->is_configured_) {
-            this->formatter_ = std::make_shared<PatternFormatter>();
-        }
-
-        if (configuration.level.has_value()) {
-            this->level_ = configuration.level.value();
-        } else {
-            this->level_ = LogLevel::Info;
-        }
-
-        if (configuration.handlers.has_value() && !configuration.handlers->empty() && configuration.filename.has_value()) {
-            THROW_INVALID_ARGUMENT("Cannot specify both handlers and filename");
-        }
-
-        if (configuration.filename.has_value()) {
-            this->handlers_.push_back(
-                std::make_shared<handlers::FileHandler>(configuration.filename.value())
-            );
-        } else if (configuration.handlers.has_value() && !configuration.handlers->empty()) {
-            for (const auto& handler : *configuration.handlers) {
-                this->handlers_.push_back(handler);
-            }
-        } else {
-            this->handlers_.push_back(
-                std::make_shared<handlers::ConsoleHandler>()
-            );
-        }
-
-        this->internal_start();
-    }
-
-    /** @brief Ensure clean shutdown during static teardown. */
-    Logger::~Logger() {
-        this->internal_shutdown();
-    }
-
-    /** @brief Start worker thread if not already running. */
-    void Logger::internal_start() {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
-        if (this->running_) {
-            return;
-        }
-        this->stop_requested_ = false;
-        this->capture_stdio();
-        this->worker_ = std::thread(&Logger::worker_loop, this);
-        this->running_ = true;
-    }
-
-    void Logger::shutdown() {
-        this->internal_shutdown();
-    }
-
-    /** @brief Stop stdio capture and terminate worker thread. */
-    void Logger::internal_shutdown() {
-        {
-            std::lock_guard<std::mutex> lock(this->state_mutex_);
-            this->stop_stdio_capture();
-            this->stop_requested_ = true;
-            if (!this->running_) {
-                return;
-            }
-
-            this->queue_.request_shutdown();
-        }
-
-        if (this->worker_.joinable()) {
-            this->worker_.join();
-        }
-        this->running_ = false;
-
-        this->flush();
+        return this->has_handlers();
     }
 
     /** @brief Update process-level threshold. */
-    void Logger::set_level(LogLevel level) {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
+    void Logger::set_level(LogLevel level) noexcept {
+        std::lock_guard lock(this->state_mutex_);
         this->level_ = level;
     }
 
     /** @brief Read process-level threshold. */
-    LogLevel Logger::level() const {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
+    LogLevel Logger::level() const noexcept {
+        std::lock_guard lock(this->state_mutex_);
         return this->level_;
     }
 
-    /** @brief Set active formatter or restore default formatter. */
-    void Logger::set_formatter(LogFormatterPtr formatter) {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
-        this->formatter_ = formatter ? std::move(formatter) : std::make_shared<PatternFormatter>();
-    }
-
-    void Logger::set_formatter(const std::string& pattern) {
-        std::lock_guard lock(this->state_mutex_);
-        this->formatter_ = std::make_shared<PatternFormatter>(pattern);
-    }
-
-    void Logger::set_formatter(const char* pattern) {
-        std::lock_guard lock(this->state_mutex_);
-        this->formatter_ = std::make_shared<PatternFormatter>(std::string(pattern));
-    }
-
     /** @brief Append a sink to dispatch list. */
-    void Logger::add_handler(LogHandlerPtr handler) {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
-        this->handlers_.push_back(std::move(handler));
+    void Logger::add_handler(const handlers::LogHandlerPtr& handler) noexcept {
+        std::lock_guard lock(this->state_mutex_);
+        this->handlers_[handler->name()] = handler;
+    }
+
+    void Logger::add_handler(const std::string &handler_name, const handlers::LogHandlerPtr &handler) noexcept {
+        std::lock_guard lock(this->state_mutex_);
+        this->handlers_[handler_name] = handler;
     }
 
     /** @brief Remove all sinks. */
     void Logger::clear_handlers() {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
+        std::lock_guard lock(this->state_mutex_);
         this->handlers_.clear();
     }
 
     /** @brief Append a process-level filter. */
-    void Logger::add_filter(LogFilterPtr filter) {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
-        this->filters_.push_back(std::move(filter));
+    void Logger::add_filter(const filters::LogFilterPtr& filter) noexcept {
+        std::lock_guard lock(this->state_mutex_);
+        this->filters_[filter->name()] = filter;
+    }
+
+    void Logger::add_filter(const std::string &filter_name, const filters::LogFilterPtr &filter) noexcept {
+        std::lock_guard lock(this->state_mutex_);
+        this->filters_[filter_name] = filter;
     }
 
     /** @brief Remove all process-level filters. */
     void Logger::clear_filters() {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
+        std::lock_guard lock(this->state_mutex_);
         this->filters_.clear();
     }
 
-    /** @brief Start stdout/stderr capture helper. */
-    bool Logger::capture_stdio(const bool capture_stdout, const bool capture_stderr) {
-        if (!capture_stdout && !capture_stderr) {
-            return false;
-        }
-
-        if (!this->stdio_capture_) {
-            this->stdio_capture_ = std::make_unique<StdioCapture>(*this);
-        }
-        return this->stdio_capture_->start(capture_stdout, capture_stderr);
-    }
-
-    /** @brief Stop stdout/stderr capture helper. */
-    void Logger::stop_stdio_capture() const {
-        if (this->stdio_capture_) {
-            this->stdio_capture_->stop();
-        }
-    }
-
-    /** @brief Query whether stdio capture helper is active. */
-    bool Logger::stdio_capture_active() const {
-        return this->stdio_capture_ && this->stdio_capture_->active();
-    }
-
     /** @brief Query whether at least one sink is configured. */
-    bool Logger::has_handlers() const {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
+    bool Logger::has_handlers() const noexcept {
+        std::lock_guard lock(this->state_mutex_);
         return !this->handlers_.empty();
     }
 
@@ -222,20 +72,31 @@ namespace owplog::core {
      * @return True when all filters allow the record.
      */
     bool Logger::passes_filters(const LogRecord& record) const {
-        return std::all_of(
-            this->filters_.begin(),
-            this->filters_.end(),
-            [&record](const LogFilterPtr& filter) {
+        std::lock_guard lock(this->state_mutex_);
+        return std::ranges::all_of(
+            this->filters_ | std::views::values,
+            [&record](const filters::LogFilterPtr& filter) {
                 return filter && filter->allow(record);
             }
         );
+    }
+
+    bool Logger::message_level_is_valid(const LogLevel &level) const {
+        std::lock_guard lock(this->state_mutex_);
+        return not this->disabled_ &&
+            this->level_ != LogLevel::Off &&
+            static_cast<int>(this->level_) <= static_cast<int>(level);
+    }
+
+    void Logger::set_dispatcher(const SharedDispatchCallback& dispatch_function) {
+        this->dispatcher_ = dispatch_function;
+        this->connected_for_dispatch_ = true;
     }
 
     /**
      * @brief Enqueue a record for asynchronous processing.
      * @param level Record severity.
      * @param message Message text.
-     * @param logger_name Logger name text.
      * @param source Source metadata.
      * @param origin Origin metadata.
      * @param rank Optional rank metadata.
@@ -243,118 +104,80 @@ namespace owplog::core {
      */
     void Logger::log(
         const LogLevel level,
-        const std::string_view message,
-        const std::string_view logger_name,
-        const SourceLocation& source,
+        const std::string_view& message,
+        const utility::SourceLocation& source,
         const LogOrigin origin,
         const int rank,
-        const std::string_view language
+        const std::string_view& language
     ) {
-        // Reject disabled sentinel level immediately.
-        if (level == LogLevel::Off) {
-            return;
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(this->state_mutex_);
-            // Fast threshold check under config lock.
-            if (static_cast<int>(level) < static_cast<int>(this->level_)) {
-                return;
-            }
-        }
-
-        this->internal_start();
-
-        if (!this->running_ || this->stop_requested_) {
-            return;
-        }
-
         // Record object populated once and moved into queue.
         LogRecord record;
         record.timestamp = std::chrono::system_clock::now();
         record.level = level;
-        record.logger_name = std::string(logger_name);
+        record.logger_name = this->name_;
         record.message = std::string(message);
-        record.thread_id = std::this_thread::get_id();
-        record.source = std::move(source);
+
+        std::ostringstream thread_id_stream;
+        thread_id_stream << std::this_thread::get_id();
+        record.thread_id = thread_id_stream.str();
+
+        record.source = source;
         record.origin = origin;
         record.rank = rank;
         record.language = std::string(language);
 
-        if (this->passes_filters(record)) {
-            this->enqueue(std::move(record));
+        const SharedDispatchCallback dispatcher = this->dispatcher_.lock();
+
+        if (dispatcher) {
+            (*dispatcher)(std::move(record));
+        } else if (not this->connected_for_dispatch_) {
+            this->process_record(record);
+        } else {
+            // If the dispatcher can't be locked, but was present, we're no longer a functional logger
+            this->disabled(true);
         }
     }
 
-    /** @brief Push record into queue and signal worker. */
-    void Logger::enqueue(LogRecord&& record) {
-        this->queue_.submit(record);
-    }
+    void Logger::process_record(const LogRecord &record) const {
+        std::lock_guard lock(this->state_mutex_);
 
-    /** @brief Worker loop that drains queue and dispatches to sinks. */
-    void Logger::worker_loop() {
-        while (true) {
-            // Local record storage for current dispatch unit.
-            std::optional<utility::TrackedDispatch<LogRecord>> next_value = this->queue_.listen_for_submission();
+        if (not this->message_level_is_valid(record.level)) {
+            return;
+        }
 
-            if (!next_value.has_value()) {
-                if (this->queue_.accepting_submissions() && !this->stop_requested_) {
-                    continue;
-                }
-                next_value = this->queue_.next();
-                if (!next_value.has_value()) {
-                    break;
-                }
-            }
+        if (not this->passes_filters(record)) {
+            return;
+        }
 
-            // Move one record out of queue for processing outside lock.
-            LogRecord& record = next_value->get();
 
-            // Snapshot formatter/sinks/filters so processing uses consistent view.
-            LogFormatterPtr formatter;
-            std::vector<handlers::LogHandlerPtr> sinks;
-            std::vector<LogFilterPtr> filters;
-            {
-                std::lock_guard<std::mutex> lock(this->state_mutex_);
-                formatter = this->formatter_;
-                sinks = this->handlers_;
-                filters = this->filters_;
-            }
-
-            // Aggregate filter decision.
-            bool allowed = true;
-            for (const auto& filter : filters) {
-                if (filter && !filter->allow(record)) {
-                    allowed = false;
-                    break;
-                }
-            }
-
-            // Format once and fan out to each sink.
-            if (allowed && formatter) {
-                const std::string formatted = formatter->format(record);
-                for (const auto& sink : sinks) {
-                    if (!sink) {
-                        continue;
-                    }
-                    // Re-evaluate sink-local filters before write.
-                    if (!sink->should_log(record)) {
-                        continue;
-                    }
-                    sink->write(record, formatted);
-                }
-            }
+        for (const auto& handler : this->handlers_ | std::views::values) {
+            handler->emit(record);
         }
     }
 
     void Logger::flush() const {
-        std::lock_guard<std::mutex> lock(this->state_mutex_);
-        const std::vector<handlers::LogHandlerPtr> handlers = this->handlers_;
-
-        for (const auto& sink : handlers) {
-            if (sink) {
-                sink->flush();
+        std::lock_guard lock(this->state_mutex_);
+        std::ranges::for_each(
+            this->handlers_ | std::views::values,
+            [](const auto& handler) -> void {
+                handler->flush();
             }
-        }
+        );
+    }
+
+    LoggerPtr get_default_logger(const std::string &name) {
+        LoggerPtr logger = std::make_shared<Logger>();
+
+        logger->name(name);
+        logger->add_handler(handlers::handler_registry().create_default());
+
+        return logger;
+    }
+
+    std::string Logger::to_string() const noexcept {
+        return "Logger '" +
+            this->name() +
+            "': Level=" + log_level_to_string(this->level()) +
+            ", " + std::to_string(this->handlers_.size()) ;
     }
 } // namespace owplog
