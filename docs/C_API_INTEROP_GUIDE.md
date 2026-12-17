@@ -21,38 +21,27 @@ That means:
 
 - Your C, Python, or Fortran component can say "log this message."
 - The host C++ application decides where messages go: console, file, captured stdio, filters, formatting, and shutdown.
-- If the host application has not configured `owplog`, the C API falls back to stdout/stderr.
+- The core normally initializes a default console handler. The C API uses direct stdout/stderr output when the core has no handlers.
 
-The three calls most users care about are:
+Pass the logical logger name on each call. Use `owplog_logger_log` for a message,
+`owplog_logger_log_ex` for optional metadata, or `owplog_logger_log_full`
+when your binding needs to pass metadata as individual arguments.
 
-```c
-void owplog_logger_log(int level, const char* logger_name, const char* message);
-
-owplog_sublogger_handle owplog_logger_add_sublogger(const char* sublogger_name);
-void owplog_logger_log_sublogger(int level, owplog_sublogger_handle handle, const char* message);
-
-void owplog_logger_log_ex(
-    int level,
-    const char* logger_name,
-    const char* message,
-    const owplog_log_meta* meta
-);
-```
-
-Use `owplog_logger_log` first. Move to `owplog_logger_log_ex` only when you need source file, line number, function name, language name, or rank metadata.
+See [Function Reference](#function-reference) for the declarations and argument defaults.
 
 ## Build
 
 Build the shared C ABI library:
 
 ```bash
-cmake -S . -B build -DOWPLOG_BUILD_SHARED_C_API=ON
-cmake --build build --config Release
+cmake --preset core-abi
+cmake --build --preset core-abi
 ```
 
 The library target is `owplog_c`.
 
-Typical output name on Linux:
+The preset writes the Linux shared library to `build/core-abi/libowplog_c.so`.
+With a custom build directory, use the location produced by your generator:
 
 ```text
 libowplog_c.so
@@ -85,13 +74,13 @@ int main(void) {
 Compile/link shape:
 
 ```bash
-cc app.c -I/path/to/owplog/include -L/path/to/owplog/build -lowplog_c
+cc app.c -I/path/to/owplog/include -L/path/to/owplog/build/core-abi -lowplog_c
 ```
 
 If the runtime loader cannot find `libowplog_c.so`, set a loader path:
 
 ```bash
-LD_LIBRARY_PATH=/path/to/owplog/build ./a.out
+LD_LIBRARY_PATH=/path/to/owplog/build/core-abi ./a.out
 ```
 
 ## C++ Minimum
@@ -142,13 +131,10 @@ If Python cannot load the shared library, pass an absolute path:
 lib = ctypes.CDLL("/absolute/path/to/libowplog_c.so")
 ```
 
-For normal Python logging integration, use the helper wrapper in:
-
-```text
-interop/python/owplog_logger.py
-```
-
-The helper is useful when you want `logging.getLogger(...).info(...)` to forward into `owplog`.
+For standard Python logging integration, install the wheel and attach
+`owplog.OwplogHandler` to a Python logger. Supply `libowplog_c.so` separately and
+set `OWPLOG_LIBRARY_PATH` to its directory. See the [Python package guide](../interop/python/README.md)
+for build, installation, and embedded-host library selection.
 
 ## Fortran Minimum
 
@@ -172,13 +158,11 @@ program app
 end program app
 ```
 
-For real Fortran code, prefer the module in:
-
-```text
-interop/fortran/owplog_logger_mod.f90
-```
-
-That module hides the null-termination details and gives Fortran-friendly helper routines.
+For a CMake consumer, enable Fortran and build with `OWPLOG_BUILD_FORTRAN=ON`.
+When CMake finds a Fortran compiler, link your target to `OWPLOG::fortran` and
+import `owplog_logger_mod`. The module's `owplog_log` and `owplog_log_ex`
+helpers handle C string termination. See the
+[Fortran module](../interop/fortran/owplog_logger_mod.f90).
 
 ## Other Languages
 
@@ -203,13 +187,12 @@ Then add metadata after the basic call works.
 - Start with `owplog_logger_log`. It is the lowest-friction path.
 - Use stable logger names such as `python.routing`, `fortran.model`, or `plugin.reader`.
 - Keep strings alive for the duration of the C call. Do not pass pointers to temporary memory that can disappear before the function returns.
-- Null pointers are accepted for `logger_name`, `message`, and metadata fields in the main APIs.
+- For nullable metadata strings, use `owplog_logger_log_ex`.
 - Use `OWPLOG_LOG_INFO` from C/C++. In Python or other languages, use the numeric value `20`.
 - If you see output on stdout/stderr instead of the configured logger, the host process probably has not configured owplog handlers yet.
 - If dynamic loading fails, check the shared library path first, not the logger code.
 - In Python, always set `argtypes` before calling through `ctypes`. It catches many mistakes early.
 - In Fortran, always add `c_null_char` to strings passed directly to C.
-- In plugin-style systems, register subloggers once and reuse the handle.
 - For high-volume loops, avoid formatting large strings unless the message is actually useful.
 
 ## Common Problems
@@ -218,7 +201,7 @@ Then add metadata after the basic call works.
 
 The C ABI fallback path is probably active. Fallback output goes straight to stdout/stderr and does not apply the main C++ formatter.
 
-Make sure the host application configured the global `owplog::Logger` with at least one handler.
+Check that the host configured the shared logging core and that your component calls into the same native library instance. A standalone client can also use the core's default console handler.
 
 ### Python says it cannot find `libowplog_c.so`
 
@@ -234,7 +217,7 @@ Metadata is only useful when the upstream logger path is active and the formatte
 
 ### The process exits before final messages appear
 
-The core logger is asynchronous. The host application should own logger lifecycle and flush or shut down at the appropriate time. The C ABI intentionally does not expose flush/shutdown.
+The core logger is asynchronous. After producers finish, the C++ host can call `owplog::shutdown()` to drain queued output.
 
 ## Design Philosophy
 
@@ -246,7 +229,7 @@ The design splits responsibility:
 
 - Foreign-language components submit records.
 - The host process owns logger configuration.
-- The C ABI provides safe fallback output when the host has not configured logging.
+- The C ABI provides direct fallback output when the core has no handlers.
 
 This keeps the integration useful in two situations:
 
@@ -260,9 +243,9 @@ The C ABI does not configure sinks, filters, formatters, stdio capture, flushing
 The C API allows:
 
 1. Submitting log messages.
-2. Registering named subloggers.
-3. Automatic stdout/stderr fallback when no upstream logger has configured handlers.
-4. Optional extended metadata: file, line, function, language, rank.
+2. Supplying a logical logger name with each message.
+3. Supplying optional file, line, function, language, and rank metadata.
+4. Automatic stdout/stderr fallback when the core has no handlers.
 
 The C API does not allow:
 
@@ -312,7 +295,9 @@ typedef enum owplog_log_level {
 } owplog_log_level;
 ```
 
-Invalid numeric levels are clamped to the nearest owplog threshold by the implementation.
+The ABI takes a C `int`. Nonstandard values round up to the next defined
+threshold. Values at or below 0 map to `TRACE`, and values above 50 map to
+`OFF`. The ABI drops messages mapped to `OFF`.
 
 ### Metadata Struct
 
@@ -332,26 +317,11 @@ Field meaning:
 - `line`: source line number. Use `0` when unknown.
 - `function`: function, subroutine, method, or procedure name.
 - `language`: caller language/runtime label, such as `c`, `python`, or `fortran`.
-- `rank`: MPI/HPC rank. Use `-1` when unknown.
+- `rank`: MPI/HPC rank. A null metadata pointer defaults to `0`. The Fortran and Python helpers use `-1` when rank is unavailable. The C ABI forwards an explicitly supplied value unchanged.
 
 Pointer fields may be null. Non-null pointer fields must point to null-terminated strings that remain valid for the duration of the call.
 
 ### Function Reference
-
-#### `owplog_logger_add_sublogger`
-
-```c
-owplog_sublogger_handle owplog_logger_add_sublogger(const char* sublogger_name);
-```
-
-Registers or resolves a logger name and returns an integer handle.
-
-Returns:
-
-- Positive handle on success.
-- `0` if `sublogger_name` is null or empty.
-
-Repeated registration of the same name returns the same handle.
 
 #### `owplog_logger_log`
 
@@ -367,22 +337,8 @@ Submits a simple record.
 
 Null behavior:
 
-- `logger_name == NULL` uses `owplog.c`.
+- A null or empty `logger_name` uses `owplog.c`.
 - `message == NULL` uses an empty message.
-
-#### `owplog_logger_log_sublogger`
-
-```c
-void owplog_logger_log_sublogger(
-    int level,
-    owplog_sublogger_handle sublogger_handle,
-    const char* message
-);
-```
-
-Submits a record through a previously registered handle.
-
-Invalid handles fall back to `owplog.c`.
 
 #### `owplog_logger_log_ex`
 
@@ -399,21 +355,41 @@ Submits a record with optional metadata.
 
 `meta` may be null. Individual pointer fields inside `meta` may also be null.
 
+#### `owplog_logger_log_full`
+
+```c
+void owplog_logger_log_full(
+    int level,
+    const char* logger_name,
+    const char* message,
+    const char* language,
+    const char* filename,
+    int line_number,
+    const char* function_name,
+    int rank
+);
+```
+
+Submits metadata as individual arguments. Pass valid null-terminated strings
+for `language`, `filename`, and `function_name`. Empty strings represent
+unavailable details. Logger name and message follow the same defaults as
+`owplog_logger_log`.
+
 ### Fallback Behavior
 
 The C ABI checks whether the upstream global logger has configured handlers.
 
 If handlers exist:
 
-- The record is forwarded to `owplog::Logger::instance()`.
+- The record is forwarded to the shared `owplog::core::LogBus`.
 - Metadata is preserved.
 - The active C++ formatter, filters, and handlers decide final output.
 
 If handlers do not exist:
 
 - The record is written directly to stdout or stderr.
-- Error and above goes to stderr.
-- Lower levels go to stdout.
+- `ERROR` and `CRITICAL` go to stderr.
+- `TRACE` through `WARNING` go to stdout.
 - Structured metadata is not rendered by the fallback path.
 
 ### C Convenience Macros

@@ -109,7 +109,7 @@ See [capture.cpp](../src/system_io/capture.cpp) for the copy and line handling, 
 ## Connect languages without sharing setup duties
 
 The native C++ API configures and uses the logger.
-The small C interface provides message submission, named logger handles, and optional details.
+The C interface accepts messages with a logical logger name and optional metadata.
 Python uses that interface through `ctypes`; Fortran uses `ISO_C_BINDING`.
 
 The C interface checks for handlers. If there are none, it writes a simple message to stdout or stderr.
@@ -154,8 +154,8 @@ Neither feature is required to start using the current logging core.
 | --- | --- |
 | C++ entry points | [owplog.h](../include/owplog/owplog.h) |
 | C entry points | [c_api.h](../include/owplog/c_api.h) |
-| Logger and background worker | [logger.cpp](../src/core/logger.cpp) |
-| Shared application logger | [root_logger.cpp](../src/core/root_logger.cpp) |
+| Logger filtering and handlers | [logger.cpp](../src/core/logger.cpp) |
+| Shared log bus and background worker | [log_bus.cpp](../src/core/log_bus.cpp) |
 | Record details and format tokens | [log_record.hpp](../include/owplog/log_record.hpp) |
 | Local routing and file factory | [router.h](../include/owplog/handlers/router.h) |
 | Python and Fortran helpers | [interop](../interop/) |

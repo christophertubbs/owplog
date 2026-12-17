@@ -154,7 +154,6 @@ else()
     target_sources(owplog_example PRIVATE runtime/no_python_runtime.cpp)
 endif()
 
-# Generated change: requires further review.
 # Linking the reusable binding supplies the module and macro include paths.
 if(TARGET OWPLOG::fortran)
     target_sources(owplog_example PRIVATE example_fortran.f90)

@@ -61,7 +61,16 @@ namespace owplog::system_io {
                 std::string context,
                 const BR bytes_read,
                 const EC error
-            );
+            ) : OperationResult(std::move(context)) {
+                this->bytes_read_ = bytes_read;
+                if (error != 0) {
+                    this->error_ = error;
+                } else if (bytes_read < 0) {
+                    this->error_ = errno;
+                } else {
+                    this->error_ = 0;
+                }
+            }
 
             [[nodiscard]]
             bool encountered_end() const noexcept;
@@ -77,23 +86,33 @@ namespace owplog::system_io {
 
             template<typename T> requires std::totally_ordered_with<T, int>
             [[nodiscard]]
-            bool operator ==(const T& other) const noexcept;
+            bool operator ==(const T& other) const noexcept {
+                return this->amount_read() == other;
+            }
 
             template<typename T> requires std::totally_ordered_with<T, int>
             [[nodiscard]]
-            bool operator >(const T& other)  const noexcept;
+            bool operator >(const T& other)  const noexcept {
+                return this->amount_read() > other;
+            }
 
             template<typename T> requires std::totally_ordered_with<T, int>
             [[nodiscard]]
-            bool operator <=(const T& other) const noexcept;
+            bool operator <=(const T& other) const noexcept {
+                return this->amount_read() <= other;
+            }
 
             template<typename T> requires std::totally_ordered_with<T, int>
             [[nodiscard]]
-            bool operator <(const T& other) const noexcept;
+            bool operator <(const T& other) const noexcept {
+                return this->amount_read() < other;
+            }
 
             template<typename T> requires std::totally_ordered_with<T, int>
             [[nodiscard]]
-            bool operator >=(const T& other) const noexcept;
+            bool operator >=(const T& other) const noexcept {
+                return this->amount_read() >= other;
+            }
     };
 
     /**
@@ -108,7 +127,10 @@ namespace owplog::system_io {
                 OperationResult(std::move(context), error), descriptor_(descriptor){}
 
             template<typename O> requires std::convertible_to<O, int>
-            DescriptorResult(std::string context, const O descriptor);
+            DescriptorResult(std::string context, const O descriptor)  : OperationResult(std::move(context)) {
+                this->descriptor_ = descriptor;
+                this->error_ = this->descriptor_ < 0 ? errno : 0;
+            }
 
             [[nodiscard]]
             int descriptor() const noexcept;
@@ -116,9 +138,11 @@ namespace owplog::system_io {
             [[nodiscard]]
             operator int() const noexcept;
 
-            template<typename O> requires std::convertible_to<O, int>
+            template<typename O = int> requires std::convertible_to<O, int>
             [[nodiscard]]
-            bool operator ==(const O& other) const noexcept;
+            bool operator ==(const O& other) const noexcept {
+                return static_cast<int>(other) == this->descriptor_;
+            };
     };
 
     /**

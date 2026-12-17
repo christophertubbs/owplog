@@ -1,7 +1,5 @@
 # Configure OWPLog with JSON
 
-<!-- Generated documentation: requires further review. -->
-
 [TOC]
 
 A configuration file describes which messages you want to keep, what each line

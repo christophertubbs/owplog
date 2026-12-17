@@ -13,6 +13,24 @@
 #include "owplog/concepts.h"
 
 namespace owplog::system_io {
+    /**
+     * A logging function:
+     *  @param LogLevel The level of the message to log
+     *  @param std::string_view& The name of the logger
+     *  @param std::string_view& The message to log
+     *  @param utility::SourceLocation Where in the code the message came from
+     *  @param LogOrigin Where the message originated
+     *  @param int The rank of the process
+     */
+    using LogFunction = std::function<void(
+        LogLevel,
+        const std::string_view&,
+        const std::string_view&,
+        utility::SourceLocation,
+        LogOrigin,
+        int
+    )>;
+
     /** Per-stream redirection state. */
     struct StreamState {
         /** True when this stream redirection is active. */
@@ -33,14 +51,13 @@ namespace owplog::system_io {
         LogLevel stream_level = LogLevel::Info;
     };
 
-    template<concepts::LoggerLike L>
     class LogIOCapture {
         public:
             /**
              * @brief Construct capture helper.
-             * @param bus The bus that will be capturing IO information
+             * @param log_function The function that will log captured IO
              */
-            explicit LogIOCapture(L& bus) : bus_(bus), running_(false) {}
+            explicit LogIOCapture(const LogFunction& log_function) : log_(log_function), running_(false) {}
 
             /** Ensure capture is stopped during destruction. */
             virtual ~LogIOCapture();
@@ -88,6 +105,94 @@ namespace owplog::system_io {
             int get_stderr_write_descriptor() const noexcept {
                 return this->stderr_state_.original_destination_descriptor;
             }
+        protected:
+            const LogFunction log_;
+
+            void log(
+                const LogLevel level,
+                const std::string_view& logger_name,
+                const std::string_view& message,
+                const LogOrigin origin,
+                const int rank = -1,
+                const utility::SourceLocation& location = {}
+            ) const {
+                this->log_(
+                    level,
+                    logger_name,
+                    message,
+                    location,
+                    origin,
+                    rank
+                );
+            }
+
+            void info(
+                const std::string_view& logger_name,
+                const std::string_view& message,
+                const LogOrigin origin,
+                const int rank = -1,
+                const utility::SourceLocation& location = {}
+            ) const {
+                this->log(
+                    LogLevel::Info,
+                    logger_name,
+                    message,
+                    origin,
+                    rank,
+                    location
+                );
+            }
+
+            void warning(
+                const std::string_view& logger_name,
+                const std::string_view& message,
+                const LogOrigin origin,
+                const int rank = -1,
+                const utility::SourceLocation& location = {}
+            ) const {
+                this->log(
+                    LogLevel::Warning,
+                    logger_name,
+                    message,
+                    origin,
+                    rank,
+                    location
+                );
+            }
+
+            void error(
+                const std::string_view& logger_name,
+                const std::string_view& message,
+                const LogOrigin origin,
+                const int rank = -1,
+                const utility::SourceLocation& location = {}
+            ) const {
+                this->log(
+                    LogLevel::Error,
+                    logger_name,
+                    message,
+                    origin,
+                    rank,
+                    location
+                );
+            }
+
+            void debug(
+                const std::string_view& logger_name,
+                const std::string_view& message,
+                const LogOrigin origin,
+                const utility::SourceLocation& location = {},
+                const int rank = -1
+            ) const {
+                this->log(
+                    LogLevel::Debug,
+                    logger_name,
+                    message,
+                    origin,
+                    rank,
+                    location
+                );
+            }
     private:
 
         /**
@@ -105,9 +210,6 @@ namespace owplog::system_io {
          * @param state Mutable stream state slot.
          */
         void stop_listening(StreamState& state) const;
-
-        /** Logger used to emit captured lines. */
-        L& bus_;
 
         /** Atomic running flag for quick active checks. */
         std::atomic<bool> running_;

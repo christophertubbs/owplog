@@ -2,17 +2,14 @@
 // Created by christopher.tubbs on 6/1/26.
 //
 #include <unistd.h>
-#include <source_location>
 
 #include "owplog/system_io/capture.h"
 #include "owplog/system_io/descriptor.h"
-#include "owplog/concepts.h"
 #include "owplog/formatters/formatters.h"
 
 namespace owplog::system_io {
     /** Ensure capture is stopped during destruction. */
-    template<concepts::LoggerLike L>
-    LogIOCapture<L>::~LogIOCapture() {
+    LogIOCapture::~LogIOCapture() {
         this->stop();
     }
 
@@ -22,8 +19,7 @@ namespace owplog::system_io {
      * @param capture_stderr Whether stderr should be captured.
      * @return True on success.
      */
-    template<concepts::LoggerLike L>
-    bool LogIOCapture<L>::start(const bool capture_stdout, const bool capture_stderr) {
+    bool LogIOCapture::start(const bool capture_stdout, const bool capture_stderr) {
         if (this->running_) {
             return false;
         }
@@ -54,8 +50,7 @@ namespace owplog::system_io {
     /**
      * @brief Stop capture threads and restore original descriptors.
      */
-    template<concepts::LoggerLike L>
-    void LogIOCapture<L>::stop() {
+    void LogIOCapture::stop() {
         this->stop_listening(this->stdout_state_);
         this->stop_listening(this->stderr_state_);
         this->running_ = false;
@@ -69,8 +64,7 @@ namespace owplog::system_io {
      * @param label Logger name for forwarded records.
      * @return True on success.
      */
-    template<concepts::LoggerLike L>
-    bool LogIOCapture<L>::listen_to_stream(
+    bool LogIOCapture::listen_to_stream(
         StreamState& state,
         FILE* stream,
         const LogOrigin origin,
@@ -152,8 +146,10 @@ namespace owplog::system_io {
         const OperationResult writer_close_status = close_file_descriptor(new_writer_fd);
 
         if (not writer_close_status) {
-            this->bus_.warning(
-                "Could not close a new writer file descriptor: " + writer_close_status.error_message()
+            this->warning(
+                "",
+                "Could not close a new writer file descriptor: " + writer_close_status.error_message(),
+                LogOrigin::Application
             );
         }
 
@@ -203,11 +199,10 @@ namespace owplog::system_io {
                         newline_position - search_starting_position
                     );
                     if (!line.empty()) {
-                        this->bus_.log(
+                        this->log(
                             state.stream_level,
                             state.label,
                             line,
-                            {},
                             state.origin
                         );
                     }
@@ -217,18 +212,17 @@ namespace owplog::system_io {
 
             // Flush trailing non-newline text as final record.
             if (!pending.empty()) {
-                this->bus_.log(
+                this->log(
                     state.stream_level,
                     state.label,
                     pending,
-                    {},
                     state.origin
                 );
             }
 
             const OperationResult reader_close_status = close_file_descriptor(state.capture_descriptor);
             if (not reader_close_status) {
-                this->bus_.error(reader_close_status.error_message());
+                this->error(state.label, reader_close_status.error_message(), state.origin);
             }
             state.capture_descriptor = -1;
         });
@@ -242,8 +236,7 @@ namespace owplog::system_io {
      * @brief Stop one stream redirection and restore original descriptor.
      * @param state Mutable stream state slot.
      */
-    template<concepts::LoggerLike L>
-    void LogIOCapture<L>::stop_listening(StreamState& state) const {
+    void LogIOCapture::stop_listening(StreamState& state) const {
         if (!state.active) {
             return;
         }
@@ -261,9 +254,11 @@ namespace owplog::system_io {
 
         const OperationResult original_writer_closed = close_file_descriptor(state.original_destination_descriptor);
         if (not original_writer_closed) {
-            this->bus_.warning(
+            this->warning(
+                "",
                 "Could not close file descriptor " + std::to_string(state.original_destination_descriptor) + ": "
-                    + original_writer_closed.error_message()
+                    + original_writer_closed.error_message(),
+                LogOrigin::Application
             );
         }
         state.original_destination_descriptor = -1;

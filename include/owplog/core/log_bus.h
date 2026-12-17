@@ -107,9 +107,6 @@ namespace owplog::core {
              */
             void enqueue(LogRecord record);
 
-            /** Forward declaration for internal stdio capture bridge. */
-            class StdioCapture;
-
             /**
              * @brief Add a sink destination.
              * @param handler Handler instance to append.
@@ -461,7 +458,7 @@ namespace owplog::core {
             void worker_loop();
 
             /** Optional stdio capture subsystem instance. */
-            std::unique_ptr<StdioCapture> stdio_capture_ = nullptr;
+            std::unique_ptr<system_io::LogIOCapture> stdio_capture_ = nullptr;
 
             handlers::LogHandlerPtr create_handler(
                 const configuration::HandlerConfiguration& configuration
@@ -470,12 +467,6 @@ namespace owplog::core {
             LoggerPtr create_logger(const configuration::LoggerConfiguration& configuration);
 
             SharedDispatchCallback shared_dispatch_callback_;
-    };
-
-    class LogBus::StdioCapture : public system_io::LogIOCapture<LogBus> {
-    public:
-        /** @brief Construct logger stdio capture bridge. */
-        explicit StdioCapture(LogBus& bus) : LogIOCapture(bus) {}
     };
 
 }

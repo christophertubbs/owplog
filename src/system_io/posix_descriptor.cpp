@@ -46,22 +46,6 @@ namespace owplog::system_io {
         return this->success();
     }
 
-    template<typename BR, typename EC> requires std::convertible_to<BR, int> && std::convertible_to<EC, int>
-    ReadResult::ReadResult(
-        std::string context,
-        const BR bytes_read,
-        const EC error
-    ) : OperationResult(std::move(context)) {
-        this->bytes_read_ = bytes_read;
-        if (error != 0) {
-            this->error_ = error;
-        } else if (bytes_read < 0) {
-            this->error_ = errno;
-        } else {
-            this->error_ = 0;
-        }
-    }
-
     [[nodiscard]]
     bool ReadResult::encountered_end() const noexcept {
         return this->bytes_read_ == 0 && this->error_ == 0;
@@ -82,42 +66,6 @@ namespace owplog::system_io {
         return this->amount_read();
     }
 
-    template<typename T> requires std::totally_ordered_with<T, int>
-    [[nodiscard]]
-    bool ReadResult::operator ==(const T& other) const noexcept {
-        return this->amount_read() == other;
-    }
-
-    template<typename T> requires std::totally_ordered_with<T, int>
-    [[nodiscard]]
-    bool ReadResult::operator >(const T& other)  const noexcept {
-        return this->amount_read() > other;
-    }
-
-    template<typename T> requires std::totally_ordered_with<T, int>
-    [[nodiscard]]
-    bool ReadResult::operator <=(const T& other) const noexcept {
-        return this->amount_read() <= other;
-    }
-
-    template<typename T> requires std::totally_ordered_with<T, int>
-    [[nodiscard]]
-    bool ReadResult::operator <(const T& other) const noexcept {
-        return this->amount_read() < other;
-    }
-
-    template<typename T> requires std::totally_ordered_with<T, int>
-    [[nodiscard]]
-    bool ReadResult::operator >=(const T& other) const noexcept {
-        return this->amount_read() >= other;
-    }
-
-    template<typename O> requires std::convertible_to<O, int>
-    DescriptorResult::DescriptorResult(std::string context, const O descriptor) : OperationResult(std::move(context)) {
-        this->descriptor_ = descriptor;
-        this->error_ = this->descriptor_ < 0 ? errno : 0;
-    }
-
     [[nodiscard]]
     int DescriptorResult::descriptor() const noexcept {
         return this->descriptor_;
@@ -128,14 +76,8 @@ namespace owplog::system_io {
         return this->descriptor_;
     }
 
-    template<typename O> requires std::convertible_to<O, int>
     [[nodiscard]]
-    bool DescriptorResult::operator ==(const O& other) const noexcept {
-        return static_cast<int>(other) == this->descriptor();
-    }
-
-    [[nodiscard]]
-    inline DescriptorResult duplicate_file_descriptor(const int file_descriptor) {
+    DescriptorResult duplicate_file_descriptor(const int file_descriptor) {
         const int new_descriptor = dup(file_descriptor);
         const std::string context = "Duplicating file descriptor " + std::to_string(file_descriptor);
         const int error = new_descriptor == -1 ? errno : 0;
@@ -143,7 +85,7 @@ namespace owplog::system_io {
     }
 
     [[nodiscard]]
-    inline OperationResult redirect_file_descriptor(const int source_descriptor, const int descriptor_to_redirect) {
+    OperationResult redirect_file_descriptor(const int source_descriptor, const int descriptor_to_redirect) {
         const int success = dup2(source_descriptor, descriptor_to_redirect);
         const std::string context = "Redirecting descriptor "
             + std::to_string(descriptor_to_redirect)
@@ -154,7 +96,7 @@ namespace owplog::system_io {
     }
 
     [[nodiscard]]
-    inline OperationResult close_file_descriptor(const int file_descriptor) {
+    OperationResult close_file_descriptor(const int file_descriptor) {
         const int success = close(file_descriptor);
         const std::string context = "Closing file descriptor " + std::to_string(file_descriptor);
         const int error = success != 0 ? errno : 0;
@@ -162,7 +104,7 @@ namespace owplog::system_io {
     }
 
     [[nodiscard]]
-    inline ReadResult read_descriptor_into_buffer(
+    ReadResult read_descriptor_into_buffer(
         const int file_descriptor,
         void* buffer,
         const unsigned int count,
@@ -192,7 +134,7 @@ namespace owplog::system_io {
     }
 
     [[nodiscard]]
-    inline OperationResult create_pipe(int (&file_descriptors)[2]) {
+    OperationResult create_pipe(int (&file_descriptors)[2]) {
         const std::string context = "Creating a new file descriptor pipe";
         const int error_code = pipe(file_descriptors);
         const int error = error_code == 0 ? 0 : errno;
@@ -200,7 +142,7 @@ namespace owplog::system_io {
     }
 
     [[nodiscard]]
-    inline DescriptorResult get_stream_file_descriptor(FILE* stream) {
+    DescriptorResult get_stream_file_descriptor(FILE* stream) {
         if (stream == nullptr) {
             THROW_RUNTIME_ERROR("Cannot get a stream file descriptor - a valid FILE pointer was not passed");
         }
@@ -219,7 +161,7 @@ namespace owplog::system_io {
     }
 
     [[nodiscard]]
-    inline OperationResult write_all(
+    OperationResult write_all(
         const int file_descriptor,
         const char* buffer,
         const std::size_t character_count

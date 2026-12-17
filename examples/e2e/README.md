@@ -8,7 +8,6 @@ The native C++ program configures `owplog` once, then schedules repeated jobs fr
 - C code in `c_component.c`
 - Fortran code in `example_fortran.f90`, when a Fortran compiler is available
 - Embedded Python code in `python_consumer.py`, when Python embedding and `pybind11` are available
-- A small inline Python snippet that logs through a pybind11 embedded module
 
 ## Target
 
@@ -29,8 +28,8 @@ examples/e2e/main.cpp
 From the repository root:
 
 ```bash
-cmake -S . -B build -DOWPLOG_BUILD_E2E_EXAMPLES=ON -DOWPLOG_BUILD_SHARED_C_API=ON
-cmake --build build --target owplog_example
+cmake --preset e2e
+cmake --build --preset e2e
 ```
 
 In CLion, reload the CMake project and build `owplog_example`.
@@ -39,57 +38,36 @@ The e2e CMake file tries to discover Python and `pybind11` with as little comman
 
 ## Optional Dependencies
 
-Fortran is enabled when CMake finds a Fortran compiler.
+Fortran is enabled when `OWPLOG_BUILD_FORTRAN=ON` and CMake finds a Fortran compiler.
 
 Python embedding is enabled when CMake finds:
 
 - Python interpreter
 - Python development embed libraries/headers
 - `pybind11`
+- The `owplog_c` shared library target
 
 When Python or Fortran support is unavailable, the executable prints an informational skip message and continues.
 
 ## Run
 
-The executable path depends on the generator/build directory. Common examples:
+From the repository root, run the executable built by the `e2e` preset:
 
 ```bash
-./build/examples/e2e/owplog_example
+./build/e2e/examples/e2e/owplog_example
 ```
 
-or, for the current CLion debug tree:
-
-```bash
-./cmake-build-debug/examples/e2e/owplog_example
-```
+The executable reads `log_config.json` from its working directory.
 
 ## Logging Behavior
 
-The current e2e program configures logging in `main.cpp` with:
-
-```text
-level: trace
-formatter: %T [%L] (%N) %f:%l %F rank=%r lang=%g %m
-application name: End2End
-console output: enabled
-file append: false
-stdio capture: enabled
-```
-
-The current hardcoded file path is:
-
-```text
-/DMOD/christopher.tubbs/owplog/End2End.log
-```
-
-The repository root also contains `logging.conf`, a sample prototype configuration file matching these settings with template variables:
-
-```text
-application.name = End2End
-handlers.file.path = ${cwd}/${application_name}.log
-```
-
-That config file is for the prototype configuration engine in `include/configuration.hpp` and `src/configuration.cpp`. The e2e program still configures the logger directly unless it is explicitly wired to call the configuration engine.
+The driver calls `owplog::configureFromJSON` with the repository's
+[`log_config.json`](../../log_config.json). The sample configuration sends
+`INFO` and above to the console and `TRACE` and above to
+`./End2End.log`. Its formatter includes the timestamp, elapsed time, level,
+logger name, source location, and message. Edit the JSON to change destinations,
+thresholds, or formatting. See the
+[configuration guide](../../docs/CONFIGURATION_ENGINE.md) for supported options.
 
 ## What The Test Exercises
 
@@ -130,7 +108,7 @@ If no Python logs appear, confirm that:
 - `OWPLOG_E2E_HAVE_PYTHON_EMBED` is defined for the target
 - `pybind11_FOUND` is true during CMake configure
 - `Python3_Development.Embed_FOUND` is true during CMake configure
-- `sys.path` includes `examples/e2e`
+- The example's Python scripts were copied next to `owplog_example`
 - the Python logging handler can load `libowplog_c.so`
 
 If Fortran is skipped, check whether CMake found a Fortran compiler.

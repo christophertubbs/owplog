@@ -54,7 +54,7 @@ class OwplogHandler(logging.Handler):
             Any exception is delegated to ``handleError(record)``.
         """
         try:
-            # Generated change: requires further review. Logging creates
+            # Logging creates
             # record.message only during formatting. Format here so ordinary
             # logger.info("value=%s", value) calls work without another handler
             # first touching the record; this also includes exception text.

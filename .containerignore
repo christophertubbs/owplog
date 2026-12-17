@@ -1,0 +1,49 @@
+# Repository and workspace metadata
+.git
+.agents
+.aws
+.codex
+.idea
+.vscode
+
+# Build directories at any depth
+build*
+**/build*
+cmake-build*
+**/cmake-build*
+**/CMakeFiles
+
+# Generated CMake files
+**/CMakeCache.txt
+**/cmake_install.cmake
+**/CTestTestfile.cmake
+**/CPackConfig.cmake
+**/CPackSourceConfig.cmake
+**/compile_commands.json
+**/install_manifest.txt
+**/Testing
+**/_deps
+**/.ninja_deps
+**/.ninja_log
+**/build.ninja
+
+# Compiled artifacts
+**/*.o
+**/*.obj
+**/*.a
+**/*.so
+**/*.so.*
+**/*.dylib
+**/*.dll
+
+# Runtime logs
+**/*.log
+**/*.log.*
+
+# Python artifacts
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.venv

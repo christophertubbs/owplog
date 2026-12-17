@@ -209,8 +209,9 @@ namespace owplog::core {
                 return;
             }
 
-            this->queue_.request_shutdown();
         }
+
+        this->queue_.request_shutdown();
 
         if (this->worker_.joinable()) {
             this->worker_.join();
@@ -248,30 +249,6 @@ namespace owplog::core {
     void LogBus::clear_filters() {
         std::lock_guard lock(this->state_mutex_);
         this->filters_.clear();
-    }
-
-    /** @brief Start stdout/stderr capture helper. */
-    bool LogBus::capture_stdio() {
-        if ( not this->capture_stdout_ && not this->capture_stderr_) {
-            return false;
-        }
-
-        if (!this->stdio_capture_) {
-            this->stdio_capture_ = std::make_unique<StdioCapture>(*this);
-        }
-
-        bool capture_started = this->stdio_capture_->start(this->capture_stdout_, this->capture_stderr_);
-
-        if (capture_started) {
-            for (auto& handler : this->handlers_ | std::views::values) {
-                if (const auto console_handler = std::dynamic_pointer_cast<handlers::ConsoleHandler>(handler)) {
-                    console_handler->set_stdout_descriptor(this->stdio_capture_->get_stdout_write_descriptor());
-                    console_handler->set_stderr_descriptor(this->stdio_capture_->get_stderr_write_descriptor());
-                }
-            }
-        }
-
-        return capture_started;
     }
 
     /** @brief Stop stdout/stderr capture helper. */
@@ -348,8 +325,46 @@ namespace owplog::core {
         this->enqueue(std::move(record));
     }
 
+    /** @brief Start stdout/stderr capture helper. */
+    bool LogBus::capture_stdio() {
+        if ( not this->capture_stdout_ && not this->capture_stderr_) {
+            return false;
+        }
+
+        if (!this->stdio_capture_) {
+            this->stdio_capture_ = std::make_unique<system_io::LogIOCapture>(
+                [this](
+                    const LogLevel level,
+                    const std::string_view& logger_name,
+                    const std::string_view& message,
+                    const utility::SourceLocation& location,
+                    const LogOrigin origin,
+                    const int rank
+                ) -> void {
+                    this->log(level, logger_name, message, location, origin, rank);
+                }
+            );
+        }
+
+        const bool capture_started = this->stdio_capture_->start(this->capture_stdout_, this->capture_stderr_);
+
+        if (capture_started) {
+            for (auto& handler : this->handlers_ | std::views::values) {
+                if (const auto console_handler = std::dynamic_pointer_cast<handlers::ConsoleHandler>(handler)) {
+                    console_handler->set_stdout_descriptor(this->stdio_capture_->get_stdout_write_descriptor());
+                    console_handler->set_stderr_descriptor(this->stdio_capture_->get_stderr_write_descriptor());
+                }
+            }
+        }
+
+        return capture_started;
+    }
+
     /** @brief Push record into queue and signal worker. */
     void LogBus::enqueue(LogRecord record) {
+        if (record.rank < 0) {
+            record.rank = utility::get_rank();
+        }
         this->queue_.submit(std::move(record));
     }
 

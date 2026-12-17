@@ -149,6 +149,18 @@ namespace owplog::utility {
         return output_stream.str();
     }
 
+    /**
+     * Get the current rank of this process. Will generally map to the rank of an MPI process
+     *
+     * NOTE: This is a stub until MPI support is acknowledged. If MPI is supported, return the rank, otherwise 0.
+     *
+     * @return The current rank of this process
+     */
+    [[nodiscard]]
+    inline const int get_rank() {
+        return 0;
+    }
+
     template<typename ValueType>
     class DispatchQueue {
         std::deque<ValueType> queue_;

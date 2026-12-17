@@ -59,10 +59,10 @@ Capture covers output written to this process's captured stdout and stderr; it d
 | Python | [Python helpers](interop/python) | Use `ctypes` and connect Python's standard `logging` tools |
 | Fortran | [Fortran module](interop/fortran/owplog_logger_mod.f90) | Call the C interface through `ISO_C_BINDING` |
 
-The C interface lets components submit messages and register named loggers.
+The C interface takes a logical logger name with each submitted message.
 It also accepts optional source, language, and rank details. A rank is a process number used in parallel jobs.
 Application setup stays with the host; the C interface does not expose initialization or reconfiguration.
-When no handlers exist, C-interface calls fall back to normal stdout or stderr output.
+The core starts with a console handler. When no handlers exist, C-interface calls write directly to stdout or stderr.
 
 See the [interop guide](docs/C_API_INTEROP_GUIDE.md) for linking, library loading, and language examples.
 
@@ -80,13 +80,10 @@ this is not a lock-free or hard real-time promise. Captured printing and fallbac
 #include "owplog/owplog.h"
 
 int main() {
-    owplog::LoggerConfigurationArguments settings;
-    settings.filename = "app.log";
-    settings.level = owplog::LogLevel::Debug;
-    owplog::basicConfig(settings);
+    owplog::basicConfig();
 
     OWPLOG_LOG_INFO_MSG("Application ready");
-    owplog::info("Step complete", "solver", OWPLOG_SOURCE_LOCATION);
+    owplog::info("solver", "Step complete", OWPLOG_SOURCE_LOCATION);
 
     owplog::shutdown();
 }
@@ -111,13 +108,14 @@ system calls and targets Linux environments such as RHEL 8+ and Rocky Linux.
 
 ```bash
 cmake --preset debug
-cmake --build debug
-ctest --test-dir build --output-on-failure
+cmake --build --preset debug
+ctest --preset debug
 ```
 
-Tests use GoogleTest; CMake downloads it if it is not installed.
+The core requires Boost.JSON. Tests use GoogleTest; CMake downloads it if it is not installed.
 The [cross-language demos](examples/e2e/README.md) explain their extra language and build needs.
-For a smaller build, set `OWPLOG_BUILD_E2E_EXAMPLES=OFF`.
+For a smaller build, set `OWPLOG_BUILD_E2E_EXAMPLES=OFF`. Enable
+`OWPLOG_BUILD_PYTHON_WHEEL=ON` to build the [Python wheel](interop/python/README.md).
 
 Prefer a helper? Run `bash scripts/build.sh` to build, or `bash scripts/test.sh` to build and test.
 Both accept `--help` and `--interactive`.
@@ -151,6 +149,5 @@ The [architecture guide](docs/ARCHITECTURE.md) shows how filters, formatters, ha
 - **LogRouter**: A handler mechanism in `router.h` that _should_ allow log messages to be routed to different handler 
   logic based on message values. For instance, nearly identical messages with just a different rank value may go to different handlers.
 - **JSONLFormatter**: A Formatter that will record `jsonl` records that will contain all diagnostics
-- Dedicated Posix module for simplified RAII protected file stream tee operations
 
 **Start with the output you already have. Add richer records when you're ready.**

@@ -1,4 +1,3 @@
-# Generated code: requires further review.
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
@@ -16,8 +15,7 @@ classifiers = [
 ]
 
 # Retain the existing source layout while installing an ordinary owplog package.
-# Native binaries are added to the wheel's build tree by setup.py, not copied
-# into this source directory or fetched during installation.
+# Ship the Python modules only. The C ABI library is supplied at runtime.
 [tool.setuptools]
 packages = ["owplog"]
 package-dir = {owplog = "."}

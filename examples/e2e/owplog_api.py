@@ -8,7 +8,7 @@ import platform
 import threading
 import logging
 import os
-import shutil
+import sys
 
 import ctypes.util
 
@@ -27,6 +27,7 @@ OWPLOG_BUILD_DIRECTORY_ENVIRONMENT_VARIABLE_NAME: typing.Final[str] = "OWPLOG_BU
 
 MACOS_LIBRARY_NAME = "libowplog_c.dylib"
 LINUX_LIBRARY_NAME = "libowplog_c.so"
+
 # Character encoding used for Python <-> C boundary conversion.
 TEXT_ENCODING = "utf-8"
 LANGUAGE: typing.Final[bytes] = "python".encode(TEXT_ENCODING)
@@ -58,7 +59,7 @@ def _resolve_library_path(
     explicit: typing.Optional[str] = None,
     library_directory: typing.Optional[str] = None,
     build_dir: typing.Optional[str] = None
-) -> pathlib.Path:
+) -> typing.Union[pathlib.Path, str]:
     """Resolve the owplog shared-library path from explicit or inferred locations.
 
     Args:
@@ -92,18 +93,18 @@ def _resolve_library_path(
 
     for candidate in candidates:
         if candidate.is_file():
+            print(f"Using {candidate} for the python OWPLOG handler")
             return candidate.resolve()
 
-    linked_library_path: typing.Optional[pathlib.Path] = find_library_with_system_loader(library_filename=filename)
-
-    if linked_library_path is not None:
-        return linked_library_path.resolve()
+    linked_library_path: typing.Optional[str] = find_library_with_system_loader(library_filename=filename)
+    if linked_library_path:
+        return linked_library_path
 
     error_message: str = f"""Could not find {filename}
 Checked in:
     - {(os.linesep + '    - ').join(str(c) for c in candidates)}
 """
-    print(error_message)
+    print(error_message, file=sys.stderr)
     raise FileNotFoundError(error_message)
 
 
@@ -127,47 +128,54 @@ def collect_candidate_library_paths(
         )
 
     if build_dir is not None:
-        candidate_paths.extend(
-            get_directory_library_candidates(pathlib.Path(build_dir), library_filename)
-        )
+        for path in get_directory_library_candidates(build_dir, library_filename):
+            if path not in candidate_paths:
+                candidate_paths.append(path)
 
     environment_library_directory = os.environ.get(OWPLOG_LIBRARY_PATH_ENVIRONMENT_VARIABLE_NAME, None)
 
     if environment_library_directory is not None and environment_library_directory != library_directory:
-        candidate_paths.extend(
-            get_directory_library_candidates(pathlib.Path(environment_library_directory), library_filename)
-        )
+        for path in get_directory_library_candidates(environment_library_directory, library_filename):
+            if path not in candidate_paths:
+                candidate_paths.append(path)
 
     environment_build_directory = os.environ.get(OWPLOG_BUILD_DIRECTORY_ENVIRONMENT_VARIABLE_NAME, None)
 
     if environment_build_directory is not None and environment_build_directory != build_dir:
-        candidate_paths.extend(
-            get_directory_library_candidates(pathlib.Path(environment_build_directory), library_filename)
-        )
+        for path in get_directory_library_candidates(environment_build_directory, library_filename):
+            if path not in candidate_paths:
+                candidate_paths.append(path)
 
-    module_directory: pathlib.Path = pathlib.Path(__file__).resolve().parent
+    for path in get_directory_library_candidates(pathlib.Path(sys.prefix), library_filename):
+        if path not in candidate_paths:
+            candidate_paths.append(path)
 
-    candidate_paths.extend([
-        module_directory / library_filename,
-        module_directory / "lib" / library_filename,
-        module_directory / "bin" / library_filename,
-        module_directory.parent / library_filename,
-        module_directory.parent / "lib" / library_filename,
-        module_directory.parent / "bin" / library_filename,
-    ])
+    for path in get_directory_library_candidates(pathlib.Path(sys.exec_prefix), library_filename):
+        if path not in candidate_paths:
+            candidate_paths.append(path)
 
-    current_working_directory: pathlib.Path = pathlib.Path.cwd()
+    for path in get_directory_library_candidates(pathlib.Path(sys.base_prefix), library_filename):
+        if path not in candidate_paths:
+            candidate_paths.append(path)
 
-    candidate_paths.extend(
-        get_directory_library_candidates(current_working_directory, library_filename)
-    )
+    if os.environ.get("CONDA_PREFIX", None) not in ('', None):
+        for path in get_directory_library_candidates(os.environ.get("CONDA_PREFIX"), library_filename):
+            if path not in candidate_paths:
+                candidate_paths.append(path)
 
-    path_lookup_result = shutil.which(library_filename)
+    if os.environ.get("VIRTUAL_ENV", None) not in ('', None):
+        for path in get_directory_library_candidates(os.environ.get("VIRTUAL_ENV"), library_filename):
+            if path not in candidate_paths:
+                candidate_paths.append(path)
 
-    if path_lookup_result is not None:
-        candidate_paths.append(pathlib.Path(path_lookup_result))
+    for path in get_directory_library_candidates(pathlib.Path(__file__).resolve().parent, library_filename):
+        if path not in candidate_paths:
+            candidate_paths.append(path)
 
-    candidate_paths: list[pathlib.Path] = deduplicate_paths(candidate_paths)
+    for path in get_directory_library_candidates(pathlib.Path.cwd(), library_filename):
+        if path not in candidate_paths:
+            candidate_paths.append(path)
+
     return candidate_paths
 
 def deduplicate_paths(candidate_paths: typing.Iterable[pathlib.Path]) -> list[pathlib.Path]:
@@ -186,16 +194,20 @@ def deduplicate_paths(candidate_paths: typing.Iterable[pathlib.Path]) -> list[pa
     return deduplicated_paths
 
 def get_directory_library_candidates(
-    root_path: pathlib.Path,
+    root_path: typing.Union[str, pathlib.Path],
     library_filename: str,
 ) -> list[pathlib.Path]:
     """
     Get a list of candidate library paths for the build directory for OWPLog
     :return:
     """
-    return [
+    if isinstance(root_path, str):
+        root_path: pathlib.Path = pathlib.Path(root_path)
+
+    possible_paths: list[pathlib.Path] = [
         root_path / library_filename,
         root_path / "lib" / library_filename,
+        root_path / "lib64" / library_filename,
         root_path / "bin" / library_filename,
         root_path / "Release" / library_filename,
         root_path / "Debug" / library_filename,
@@ -205,8 +217,14 @@ def get_directory_library_candidates(
         root_path / "bin" / "Debug" / library_filename,
     ]
 
+    return [
+        path
+        for path in possible_paths
+        if path.is_file()
+    ]
 
-def find_library_with_system_loader(library_filename: str) -> typing.Optional[pathlib.Path]:
+
+def find_library_with_system_loader(library_filename: str) -> typing.Optional[str]:
     """
     Try to resolve OWPLog through system library discovery
 
@@ -215,26 +233,7 @@ def find_library_with_system_loader(library_filename: str) -> typing.Optional[pa
     """
     library_stem: str = get_library_stem_from_filename(library_filename=library_filename)
     discovered_library_text: typing.Optional[str] = ctypes.util.find_library(library_stem)
-
-    if discovered_library_text is None:
-        return None
-
-    discovered_library_path: pathlib.Path = pathlib.Path(discovered_library_text).expanduser()
-
-    if discovered_library_path.is_file():
-        return discovered_library_path.resolve()
-
-    path_lookup_result: typing.Optional[str] = shutil.which(discovered_library_path)
-
-    if path_lookup_result is None:
-        return None
-
-    path_lookup_path: pathlib.Path = pathlib.Path(path_lookup_result)
-
-    if path_lookup_path.is_file():
-        path_lookup_path = path_lookup_path.resolve()
-
-    return path_lookup_path
+    return discovered_library_text
 
 
 def get_library_stem_from_filename(library_filename: str) -> str:

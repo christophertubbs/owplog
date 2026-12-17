@@ -123,7 +123,7 @@ namespace owplog::core {
 
         record.source = source;
         record.origin = origin;
-        record.rank = rank;
+        record.rank = rank >= 0 ? rank : utility::get_rank();
         record.language = std::string(language);
 
         const SharedDispatchCallback dispatcher = this->dispatcher_.lock();

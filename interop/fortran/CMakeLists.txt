@@ -1,4 +1,3 @@
-# Generated code: requires further review.
 # The parent project must enable Fortran before adding this directory.
 # Consumers link OWPLOG::fortran and import the module with
 # "use owplog_logger_mod". Macros remain source-level includes; they cannot

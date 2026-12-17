@@ -242,7 +242,10 @@ TEST(LoggerTest, FormatterSupportsRankToken) {
 
     record.rank = 42;
 
-    owplog::formatters::PatternFormatter formatter("%(name)s rank=%(rank)d %(message)");
+    owplog::formatters::PatternFormatter formatter(
+        "FormatterSupportsRankToken.Token",
+        "%(name)s rank=%(rank)d %(message)"
+    );
     const std::string formatted = formatter.format(record);
 
     EXPECT_NE(formatted.find("rank=42"), std::string::npos);

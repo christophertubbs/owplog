@@ -17,7 +17,7 @@ try:
     _RANK: int = MPI.COMM_WORLD.Get_rank()
 except ImportError:
     MPI = None
-    _RANK: int = -1
+    _RANK: int = 0
 
 OWPLOG_LIBRARY_PATH_ENVIRONMENT_VARIABLE_NAME: typing.Final[str] = "OWPLOG_LIBRARY_PATH"
 """The name of the acceptable environment variable that points to the owplog C shared library directory."""
@@ -55,9 +55,9 @@ def _library_filename() -> str:
     return LINUX_LIBRARY_NAME
 
 def _resolve_library_path(
-        explicit: typing.Optional[str] = None,
-        library_directory: typing.Optional[str] = None,
-        build_dir: typing.Optional[str] = None
+    explicit: typing.Optional[str] = None,
+    library_directory: typing.Optional[str] = None,
+    build_dir: typing.Optional[str] = None
 ) -> pathlib.Path:
     """Resolve the owplog shared-library path from explicit or inferred locations.
 
@@ -296,7 +296,7 @@ class OWPLogAPI:
             AttributeError: If expected symbols are missing from the shared library.
         """
         self._lib.owplog_logger_log.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p]
-        # Generated change: requires further review. Both C functions return
+        # Both C functions return
         # void; ctypes otherwise assumes an integer return value.
         self._lib.owplog_logger_log.restype = None
         self._lib.owplog_logger_log_ex.argtypes = [
