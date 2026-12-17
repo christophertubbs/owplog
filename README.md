@@ -1,153 +1,151 @@
 <p align="center">
-  <img src="docs/images/owplog-overview.svg" alt="OWPLog: C++, C, Python, and Fortran share one logging core. Existing console output stays visible." width="960">
+  <img src="docs/images/owplog-overview.svg" alt="OWPLog collects messages from C++, C, Python, and Fortran, including existing console output." width="960">
 </p>
 
-# OWPLog • Many languages. One clear story.
+# OWPLog
 
-**Bring your whole application into view—even the parts that only print.**
+OWPLog is a C++20 logging library for Linux applications that use C++, C,
+Python, or Fortran. A C++ host can configure where messages from its components
+go, how they’re formatted, and which levels to keep. For example, a Fortran
+solver and a Python driver can use the same console and file logging rules.
 
-A solver in Fortran. A driver in Python. A library in C. Your application in C++.
-OWPLog helps their messages tell one story, with shared output rules and useful context.
+You can start with the output your application already produces. The host can
+capture the process’s stdout and stderr while still sending the text to its
+original destination. Captured text also becomes log records, and the built-in
+console handler skips those records by default to avoid printing them twice.
+Use the logging APIs where you want richer details such as a logger name,
+severity, source location, language, or process rank.
 
-Built in C++20 for Linux applications, OWPLog sends accepted log records to a background worker.
-Your components can use its logging API, keep printing as usual, or adopt it a little at a time.
+A background worker formats queued records and sends them to handlers. Call
+`owplog::shutdown()` after your components finish logging so the worker can drain
+the queue. See the [configuration guide](docs/CONFIGURATION_ENGINE.md) for
+console and file output, filters, and formats.
 
-[Explore the architecture](docs/ARCHITECTURE.md) · [Connect a language](docs/C_API_INTEROP_GUIDE.md) · [See a full example](examples/e2e/README.md)
+## Build the native libraries
 
-## Give every component a voice
+You’ll need a C compiler, a C++20-capable compiler, CMake 3.20 or later, Make, and
+Boost with the Boost.JSON library. On RHEL 8 or Rocky Linux 8, use a newer
+toolchain and a Boost installation that includes Boost.JSON.
 
-| What you need | What OWPLog brings |
-| --- | --- |
-| One application, several languages | Native C++ calls and a small C interface, plus Python and Fortran helpers |
-| Keep work moving | Non-blocking log submission with output handled by a background worker |
-| Include older components | Teed stdout and stderr capture: keep the original output and make a log copy |
-| Find the right message | Levels, named loggers, filters, and source details |
-| Choose where records go | Console and file handlers, plus routing based on record fields |
-| Grow without a rewrite | Extend handlers, filters, and formatters in C++ |
+From the repository root, build the C++ core and the shared C interface:
 
-A **log record** is a message with details such as its time, level, component name, and source.
-A **handler** writes that record to a destination, such as a file or the console.
-
-## Adoption is optional for downstream components
-
-The application can collect output from a component without asking that component to change its code.
-Ordinary stdout (normal printed output) and stderr (error output) can become log records.
-
-Capture is **teed**: OWPLog copies the text to its original destination and also turns the text into records.
-The built-in console handler skips captured records by default, so the same text is not printed again.
-
-```mermaid
-flowchart LR
-    A["Existing component: prints as usual"] --> B["OWPLog capture"]
-    B --> C["Original output stays visible"]
-    B --> D["Copy becomes a log record"]
-    E["Component using a logging API"] --> D
-    D --> F["Background worker"]
-    F --> G["Files and other handlers"]
+```bash
+cmake --preset core-abi -DOWPLOG_BUILD_PYTHON_WHEEL=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build --preset core-abi --parallel
 ```
 
-Start with capture. Add direct logging where richer details help.
-A downstream component does not have to call OWPLog to have its printed output included.
-Capture covers output written to this process's captured stdout and stderr; it does not collect every external process or separate log file.
+If CMake can’t find Boost, add `-DCMAKE_PREFIX_PATH=/path/to/boost` to the first
+command. The preset writes both libraries under `build/core-abi/`.
 
-## Speak your language
+| File | Use it for |
+| --- | --- |
+| `build/core-abi/libowplog.a` | Linking a C++ application that uses OWPLog’s native API |
+| `build/core-abi/libowplog_c.so` | Linking a C client or loading the C interface from Python or Fortran |
+| `include/owplog/` | Public headers, including `owplog.h` for C++ and `c_api.h` for C |
 
-| Language | Entry point | Why use it? |
-| --- | --- | --- |
-| C++ | [Public API](include/owplog/owplog.h) | Configure the application and submit messages with source details |
-| C | [C interface](include/owplog/c_api.h) | Submit messages through a small shared-library interface |
-| Python | [Python helpers](interop/python) | Use `ctypes` and connect Python's standard `logging` tools |
-| Fortran | [Fortran module](interop/fortran/owplog_logger_mod.f90) | Call the C interface through `ISO_C_BINDING` |
+## Install or use the native libraries
 
-The C interface takes a logical logger name with each submitted message.
-It also accepts optional source, language, and rank details. A rank is a process number used in parallel jobs.
-Application setup stays with the host; the C interface does not expose initialization or reconfiguration.
-The core starts with a console handler. When no handlers exist, C-interface calls write directly to stdout or stderr.
+You can link directly from the checkout. When you add OWPLog with
+`add_subdirectory()`, use `OWPLOG::owplog` for the native C++ API or
+`OWPLOG::owplog_c` for the shared C interface. The CMake targets carry their
+include paths and link dependencies.
 
-See the [interop guide](docs/C_API_INTEROP_GUIDE.md) for linking, library loading, and language examples.
+For a separate install, copy the headers and libraries you need into a prefix of
+your choice. Here’s an example that needs no administrator access.
 
-## Keep the work moving
+```bash
+owplog_prefix="$HOME/.local/owplog"
+mkdir -p "$owplog_prefix/include" "$owplog_prefix/lib"
+cp -R include/owplog "$owplog_prefix/include/"
+cp build/core-abi/libowplog.a build/core-abi/libowplog_c.so "$owplog_prefix/lib/"
+```
 
-Accepted API messages enter a thread-safe queue. A background worker formats them and sends them to handlers.
-The calling code does not wait for each queued message to be written to a file.
+Point your compiler at the prefix’s `include/` directory and your linker at its
+`lib/` directory. If you link the static C++ archive manually, also link
+Boost.JSON and its dependencies and enable thread support, typically with
+`-pthread`.
 
-“Non-blocking” describes that separation from output work. Calls still copy data, run checks, and use locks;
-this is not a lock-free or hard real-time promise. Captured printing and fallback console output can wait on operating-system I/O.
+For applications that use `libowplog_c.so`, make its directory and any shared
+dependencies visible to the Linux loader. For a local run, you can set
+`LD_LIBRARY_PATH="$owplog_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"`
+before launching the application. See the
+[C API interop guide](docs/C_API_INTEROP_GUIDE.md) for link commands and
+examples.
 
 ## Try it in C++
+
+Save this configuration as `logging.json` in the directory where you’ll run
+your program. It sends log records to `application.log`.
+
+```json
+{
+  "version": 1,
+  "formatters": {
+    "brief": {"name": "brief", "format": "%(levelname)s %(filename)s:%(lineno)d %(message)s"}
+  },
+  "handlers": {
+    "file": {"name": "file", "class": "FileHandler", "formatter": "brief", "path": "./application.log"}
+  },
+  "root": {"handlers": ["file"]}
+}
+```
+
+Load the configuration, log a message with its source location, and shut down.
 
 ```cpp
 #include "owplog/owplog.h"
 
 int main() {
-    owplog::basicConfig();
-
+    owplog::configureFromJSON(std::filesystem::path{"logging.json"});
     OWPLOG_LOG_INFO_MSG("Application ready");
-    owplog::info("solver", "Step complete", OWPLOG_SOURCE_LOCATION);
-
     owplog::shutdown();
 }
 ```
 
-Let the host call shutdown after its components finish logging, so the worker can finish queued output.
+In a mixed-language application, the host owns logging configuration and
+shutdown. Components can submit messages with the C API, Python’s
+`OwplogHandler`, or Fortran’s `owplog_logger_mod`.
 
-For a C component, a message can be as small as:
+## Build and install the Python package
 
-```c
-#include "owplog/c_api.h"
+The Python wheel contains the wrappers for Python’s standard `logging` module
+and direct C ABI calls. Install it in the Python environment that runs your
+application, and supply `libowplog_c.so` separately.
 
-void report_ready(void) {
-    owplog_logger_log(OWPLOG_LOG_INFO, "c.component", "Component ready");
-}
-```
-
-## Build and explore
-
-Use CMake 3.20 or newer and a compiler with C++20 support. The current stream capture uses POSIX
-system calls and targets Linux environments such as RHEL 8+ and Rocky Linux.
+Run these commands from the repository root in a Python 3.9 or newer environment.
 
 ```bash
-cmake --preset debug
-cmake --build --preset debug
-ctest --preset debug
+python -m pip install 'setuptools>=77' build
+python -m build --wheel --no-isolation --outdir build/python-wheel/dist interop/python
+python -m pip install build/python-wheel/dist/owplog-0.1.0-py3-none-any.whl
+export OWPLOG_LIBRARY_PATH="$PWD/build/core-abi"
 ```
 
-The core requires Boost.JSON. Tests use GoogleTest; CMake downloads it if it is not installed.
-The [cross-language demos](examples/e2e/README.md) explain their extra language and build needs.
-For a smaller build, set `OWPLOG_BUILD_E2E_EXAMPLES=OFF`. Enable
-`OWPLOG_BUILD_PYTHON_WHEEL=ON` to build the [Python wheel](interop/python/README.md).
+`OWPLOG_LIBRARY_PATH` takes the **directory** containing `libowplog_c.so`. If you
+copied the library to a separate prefix, point it at that prefix’s `lib/`
+directory. See the [Python guide](interop/python/README.md) for an
+`OwplogHandler` example and the optional CMake wheel target.
 
-Prefer a helper? Run `bash scripts/build.sh` to build, or `bash scripts/test.sh` to build and test.
-Both accept `--help` and `--interactive`.
+## Add Fortran or run the examples
 
-Generate a searchable API reference with `bash scripts/docs.sh`. See the
-[documentation guide](docs/DOCUMENTATION.md) for tools, theme details, and the
-workflow that generates the site after a pull request is merged.
+For Fortran bindings, use a Fortran compiler and run
+`cmake --preset fortran -DOWPLOG_BUILD_PYTHON_WHEEL=OFF` followed by
+`cmake --build --preset fortran`. The build puts
+`libowplog_fortran.a` in `build/fortran/interop/fortran/` and the compiler-generated
+module in its `modules/` subdirectory. If you copy these files to an install
+prefix, place the archive in `lib/` and the module in `include/`. Use a compatible
+Fortran compiler and link the shared C library too. When building in the same
+CMake project, `OWPLOG::fortran` supplies those paths and the link dependency.
 
-## Make the output yours
+The [cross-language example](examples/e2e/README.md) shows how to connect all four
+languages and capture ordinary printed output. For a full developer setup,
+[environment.yml](environment.yml) lists the tools used by CI, including
+GoogleTest, Python, and pybind11.
 
-Choose which levels to keep, filter by message text, and set a shared format.
-Records can include time, level, component, source file and line, thread, process, language, and rank.
-Direct calls can supply details that plain printed text does not carry.
+To build and run the unit tests on their own, configure with
+`cmake --preset tests -DOWPLOG_BUILD_PYTHON_WHEEL=OFF`, then run
+`cmake --build --preset tests` and `ctest --preset tests`. CMake uses a local
+GoogleTest installation if available and fetches GoogleTest otherwise.
 
-For example:
-
-```text
-[%(asctime)s] %(levelname)s %(name)s %(filename)s::%(lineno)d - %(message)s
-```
-
-Follow the [OWPLog configuration guide](docs/CONFIGURATION_ENGINE.md) to set up
-console and file output, choose log levels, and format messages.
-The [architecture guide](docs/ARCHITECTURE.md) shows how filters, formatters, handlers, and the router fit together.
-
-## What's next?
-
-- **Hopefully, an MPI handler.** MPI is a way for processes in a parallel job to exchange messages.
-  The goal is to send log records to specific branches of a parallel application, with selected
-  processes or ranks as destinations. This is an idea for future work, not a shipped feature.
-  Current rank metadata and local record routing do not provide MPI transport.
-- **LogRouter**: A handler mechanism in `router.h` that _should_ allow log messages to be routed to different handler 
-  logic based on message values. For instance, nearly identical messages with just a different rank value may go to different handlers.
-- **JSONLFormatter**: A Formatter that will record `jsonl` records that will contain all diagnostics
-
-**Start with the output you already have. Add richer records when you're ready.**
+For more detail, see the [architecture guide](docs/ARCHITECTURE.md) or the
+[API documentation build guide](docs/DOCUMENTATION.md).

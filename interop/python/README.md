@@ -7,16 +7,20 @@ dependencies separately on each Linux system where you use the package.
 
 ## Install and use
 
-Install the wheel supplied by your build/release process:
+Install the wheel in the Python environment that will run your application.
+In this example, the separately built `libowplog_c.so` is in `/opt/owplog/lib`.
 
 ```bash
+# Generated example: requires further review.
 python -m pip install /path/to/owplog-0.1.0-py3-none-any.whl
 export OWPLOG_LIBRARY_PATH=/opt/owplog/lib
 ```
 
-Set `OWPLOG_LIBRARY_PATH` to the directory containing `libowplog_c.so` before
-constructing a handler or API client. To build the library, follow the
-[C API interop guide](../../docs/C_API_INTEROP_GUIDE.md#build).
+Set `OWPLOG_LIBRARY_PATH` to the library's directory before constructing a
+handler or API client. If you build with the `core-abi` preset, you can use
+the checkout's `build/core-abi/` directory directly. The system loader also
+needs access to the library's native dependencies. See the
+[C API build instructions](../../docs/C_API_INTEROP_GUIDE.md#build).
 
 ```python
 import logging
@@ -34,7 +38,7 @@ except ValueError:
     logger.exception("Model step failed")
 ```
 
-Attach a handler once during application setup, rather than once per message.
+Attach the handler during application setup and reuse it for subsequent messages.
 The handler applies its formatter and forwards the formatted text, severity,
 logger name, source filename, line, function, language, and rank through the C
 ABI. Custom formatters are supported with `handler.setFormatter(...)`.
@@ -61,10 +65,10 @@ from owplog import OWPLogAPI
 OWPLogAPI.shared().log(logging.INFO, "my_model", "Ready")
 ```
 
-The C ABI currently submits messages; it does not configure the native logger's
-handlers, files, or lifecycle. The native core normally starts with a default console handler. If the core
-has no handlers, the fallback prints severity, logger name, and message to
-stdout or stderr.
+The Python logging setup controls which records the handler forwards. A C++
+host controls native destinations, filters, formatting, and shutdown. In a
+standalone Python process, the C ABI prints severity, logger name, and message
+to stdout or stderr when there are no configured native handlers.
 
 ## What each file does
 
@@ -82,13 +86,14 @@ Run the following from the repository root in a Python 3.9+ environment. Use an
 approved package index or internal wheelhouse for the build tools.
 
 ```bash
+# Generated example: requires further review.
 python -m pip install 'setuptools>=77' build
 python -m build --wheel --no-isolation --outdir build/python-wheel/dist interop/python
 ```
 
 In a configured CMake build with `OWPLOG_BUILD_PYTHON_WHEEL=ON`, build the same
-wheel with `cmake --build <build-dir> --target owplog_python_wheel`. It is also
-built by the default build when the option is enabled. CMake writes the wheel to
+wheel with `cmake --build <build-dir> --target owplog_python_wheel`. The default
+build also includes the wheel when this option is enabled. CMake writes it to
 `<build-dir>/python-wheel/<config>/dist/`, where `<config>` is empty if no build
 configuration was selected. Use `Python3_EXECUTABLE` to select the environment
 with the build tools. Distribute the `py3-none-any` wheel by its full filename
@@ -97,20 +102,20 @@ if the output directory also contains older platform-specific wheels.
 ## Advanced native-host and HPC use
 
 In an embedded Python application, use the **same native library instance as the
-host** when you need the host's configured logger. Before constructing any
-handlers, select the host's exact
-library with `OwplogHandler(explicit_path="/absolute/path/libowplog_c.so")`.
-Other existing options are `library_path` (directory), `build_dir` (build tree),
-and `OWPLOG_LIBRARY_PATH` / `OWPLOG_BUILD_DIRECTORY` (directory overrides).
+host** to reach the host's configured logger. When constructing the first
+handler, you can select the exact library with
+`OwplogHandler(explicit_path="/absolute/path/libowplog_c.so")`. To search by
+directory, pass `library_path` or `build_dir`, or set `OWPLOG_LIBRARY_PATH` or
+`OWPLOG_BUILD_DIRECTORY`. For direct API use, the exact path argument to
+`OWPLogAPI.shared()` is named `explicit_library_path`.
 
-The API singleton uses the first library selected for the process. Later
-handler construction does not replace it. The library must implement the C ABI
-expected by this package and have loadable dependencies.
+`OwplogHandler` and `OWPLogAPI.shared()` reuse the process-wide client after it
+first loads the library. Choose the library before either entry point is used.
 
-If `mpi4py` is already installed, the current wrapper imports it and obtains the
-rank from `MPI.COMM_WORLD`; importing it can initialize MPI. Otherwise rank is
-`0`. MPI-enabled deployments
-should supply their environment's approved MPI/mpi4py pairing.
+If `mpi4py` can be imported, the wrapper reads rank from `MPI.COMM_WORLD`.
+Importing it can initialize MPI. If the import raises `ImportError`, the
+wrapper uses rank `0`. MPI-enabled deployments should supply their
+environment's approved MPI/mpi4py pairing.
 
 ## Troubleshooting
 
